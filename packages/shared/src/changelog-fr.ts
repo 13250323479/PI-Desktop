@@ -19,6 +19,7 @@ export const frEntries: ChangelogEntry[] = [
       "Les plugins peuvent ajouter des entrées à la barre latérale gauche qui s’ouvrent en page centrale, et définir des vues globales, par projet ou par conversation ; les vues de projet restent en place quand vous changez de conversation dans le même projet.",
       "Les anciens serveurs MCP se reconnectent après des erreurs HTTP+SSE temporaires au lieu de devenir inutilisables.",
       "Activez en option les scripts Codemode isolés, avec exécution bornée et aides de modèle ; désactivé par défaut.",
+      "Choisissez la compaction du contexte Par défaut (actuelle) ou Codex dans Réglages → Comportement → Exécution, dès la prochaine exécution. Codex conserve les textes récents de l’utilisateur avec un résumé de passation et s’arrête si le résumé échoue ; des détails anciens peuvent être perdus et les limites entre tâches devenir floues.",
       "Activez le rejeu de blocs de réflexion sans signature pour les modèles personnalisés compatibles Anthropic ; sans activation, le comportement existant reste inchangé.",
       "Les requêtes Chat Completions compatibles Mistral ne reçoivent plus le champ store OpenAI non pris en charge.",
       "Les libellés de projet dans Récent gardent leur place à côté des titres longs ; les projets restent accessibles avec un zoom élevé.",

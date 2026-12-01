@@ -201,6 +201,10 @@ export const SETTINGS_NAV: SettingsNavEntry[] = [
     keywordKeys: [
       "settings.sessionDefaults",
       "settings.execution",
+      "settings.contextCompactionMode",
+      "settings.contextCompactionModeDesc",
+      "settings.contextCompactionModeDefault",
+      "settings.contextCompactionModeCodex",
       "settings.foregroundCacheWarming",
       "settings.foregroundCacheWarmingDesc",
       "settings.mode",

@@ -6,6 +6,10 @@
   message; a prompt that does not fit is chunked rather than skipped) / ADR 0282
   (the reduced pass is no longer the last attempt before the fallback)
 - Related: ADR 0064 (the `fresh_window` family, unchanged), issue #827
+- Scope amendment: [Selectable context compaction](selectable-context-compaction.md)
+  keeps chunked summaries and recent-window fallback in Default. Codex uses
+  exchange trimming and fails without installing a new recovery checkpoint;
+  restoring a stored checkpoint follows its own mode and shape markers.
 
 ## Context
 

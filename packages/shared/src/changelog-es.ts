@@ -19,6 +19,7 @@ export const esEntries: ChangelogEntry[] = [
       "Los plugins pueden añadir entradas a la barra lateral izquierda que se abren como páginas centrales y definir vistas globales, por proyecto o por conversación; las vistas de proyecto se mantienen al cambiar de conversación dentro del mismo proyecto.",
       "Los servidores MCP heredados se reconectan tras fallos transitorios de HTTP+SSE en lugar de quedar inutilizables.",
       "Activa opcionalmente scripts de Codemode aislados, con ejecución limitada y asistentes de modelos; desactivado por defecto.",
+      "Elige la compactación de contexto Predeterminada (actual) o Codex en Ajustes → Comportamiento → Ejecución; se aplica en la próxima ejecución. Codex conserva textos recientes del usuario con un resumen de traspaso y se detiene si falla el resumen; puede perder detalles antiguos o difuminar los límites entre tareas.",
       "Activa la reproducción de bloques de pensamiento sin firma en modelos personalizados compatibles con Anthropic; sin activarla, se mantiene el comportamiento existente.",
       "Las solicitudes Chat Completions compatibles con Mistral ya no reciben el campo store de OpenAI, que no está admitido.",
       "Las etiquetas de proyecto en Recientes conservan espacio junto a títulos largos; los proyectos siguen accesibles con ampliación elevada.",

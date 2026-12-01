@@ -117,6 +117,24 @@ describe("createHeadlessLaunchResolver", () => {
     expect(launch.sidecarParams.infiniteProviderRetry).toBe(true);
   });
 
+  it("captures the owning Host's compaction mode on each launch", async () => {
+    const { host } = hostWith([provider], { p1: "sk-test" });
+    const resolver = createHeadlessLaunchResolver({ getHost: () => host, dataDir: "/data", log: () => undefined });
+    const session = { providerId: "p1", modelId: "gpt-a", contextCompactionMode: "codex" };
+    const settings: Record<string, unknown> = { defaultMode: "agent" };
+    const first = await resolver.resolve("s1", session, settings);
+    expect(first.sidecarParams.contextCompactionMode).toBe("default");
+    settings.contextCompactionMode = "codex";
+    const next = await resolver.resolve("s1", session, settings);
+    expect(next.sidecarParams.contextCompactionMode).toBe("codex");
+    expect(first.sidecarParams.contextCompactionMode).toBe("default");
+    for (const mode of ["default", "unknown", null]) {
+      settings.contextCompactionMode = mode;
+      const launch = await resolver.resolve("s1", session, settings, { mode: "plan" });
+      expect(launch.sidecarParams.contextCompactionMode).toBe("default");
+    }
+  });
+
   it("falls back to the default provider and refuses a provider without a secret", async () => {
     const { host } = hostWith([provider, { ...provider, id: "p2", name: "Other", hasSecret: false }], { p1: "sk" });
     const resolver = createHeadlessLaunchResolver({ getHost: () => host, dataDir: "/data", log: () => undefined });

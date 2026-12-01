@@ -1,5 +1,6 @@
 /** Shared public types grouped by the owning application domain. */
 import type { CommandShellId } from "../command-shells.js";
+import type { ContextCompactionMode } from "../context-compaction-mode.js";
 import type { KeybindingOverrides } from "../keyboard-shortcuts.js";
 import type { NetworkProxySettings } from "../network-proxy.js";
 import type { NetworkPolicySettings } from "../network-policy.js";
@@ -222,6 +223,8 @@ export type AppSettings = {
    * session disabled long ago is not stuck without a switch to re-enable it.
    */
   contextCompaction?: ContextCompactionSettings;
+  /** Compaction policy for the next run; absent preserves the default behavior. */
+  contextCompactionMode?: ContextCompactionMode;
   /** User overrides for the shared application shortcut map. */
   keybindings?: KeybindingOverrides;
   /** Unlocks the devtools console (settings button, F12, macOS View menu). */

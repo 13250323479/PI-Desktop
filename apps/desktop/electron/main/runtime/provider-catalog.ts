@@ -3,6 +3,8 @@ import {
   SESSION_THINKING_LEVELS,
   defaultCommandShellForPlatform,
   isCommandShellId,
+  isContextCompactionMode,
+  resolveContextCompactionMode,
   normalizeRadialMenuPreferences,
   radialMenuWriteError,
   normalizeSidebarModulePreferences,
@@ -173,6 +175,7 @@ export function createProviderCatalogRuntime({
     ) as T & { defaultCommandShell?: unknown; radialMenu?: unknown };
     return {
       ...(value as T),
+      contextCompactionMode: resolveContextCompactionMode((value as T & { contextCompactionMode?: unknown }).contextCompactionMode),
       backgroundJobContinuationEnabled: (value as T & { backgroundJobContinuationEnabled?: unknown }).backgroundJobContinuationEnabled === true,
       infiniteProviderRetry: (value as T & { infiniteProviderRetry?: unknown })
         .infiniteProviderRetry === true,
@@ -219,6 +222,7 @@ export function createProviderCatalogRuntime({
       scheduledTasksEnabled?: unknown;
       jevEnabled?: unknown;
       codemodeEnabled?: unknown;
+      contextCompactionMode?: unknown;
       updatePreference?: unknown;
       lastNotifiedUpdateVersion?: unknown;
       networkProxy?: unknown;
@@ -230,6 +234,14 @@ export function createProviderCatalogRuntime({
       autoCollapseThinking?: unknown;
       sessionContextDefaultOpen?: unknown;
     };
+    if (
+      Object.prototype.hasOwnProperty.call(value, "contextCompactionMode") &&
+      !isContextCompactionMode(value.contextCompactionMode)
+    ) {
+      throw Object.assign(new Error("contextCompactionMode is invalid"), {
+        errorCode: ErrorCodes.INVALID_PARAMS,
+      });
+    }
     if (
       Object.prototype.hasOwnProperty.call(value, "defaultCommandShell") &&
       !isCommandShellId(value.defaultCommandShell)

@@ -4,6 +4,10 @@
 - Date: 2026-08-06
 - Amends: ADR 0061 / ADR 0030 / D158 / D200; amended by ADR 0136
 - Related: [08-meta/decisions-log](../spec/08-meta/decisions-log.md) (D203)
+- Scope amendment: [Selectable context compaction](selectable-context-compaction.md)
+  preserves this algorithm as Default and adds an opt-in local Codex summary
+  mode. Shared budgets and lifecycle still apply; the user mode is separate
+  from the internal `summary` / `fresh_window` family switch.
 
 ## Context
 
@@ -53,17 +57,18 @@ retained-tail recovery, and ADR 0061's model-window budgets and `buildCheckpoint
    drops `phase`, a `kind: "compaction"` entry follows its anchor message, and a
    successful compaction always raises a warning toast.
 
-Manual `/compact` stays fail-fast, and Settings still exposes no compaction
-controls.
+Manual `/compact` stays fail-fast. The original no-controls decision is amended
+by [Selectable context compaction](selectable-context-compaction.md); budgets
+and the internal family switch remain absent from Settings.
 
 ### Deliberate deviations from Codex
 
-- **Summary position.** The pi-agent-core context builder emitted the summary
+- **Default summary position.** The pi-agent-core context builder emitted the summary
   before the retained tail. PI-Desktop now owns the projection and keeps that
   order for reasoning replay and fallback recovery. A successful active-turn
   checkpoint with one retained user message and no reasoning to replay places
   that request before the nonempty summary (issue #2512).
-- **Task boundary.** ADR 0136 narrows the retained tail, so an active turn keeps
+- **Default task boundary.** ADR 0136 narrows the retained tail, so an active turn keeps
   only its latest user message and a completed-turn checkpoint has an empty tail.
 - **`hardLimit` derivation.** We keep ADR 0030's window-minus-reserve number,
   because we have no separate full-window guard and an oversized request is a hard
@@ -96,6 +101,6 @@ controls.
 The inline-only lifecycle is unchanged, and automatic compaction now starts at 90%
 of the derived safe budget from both new-prompt preflight and in-run turn-boundary
 checks, leaving a deterministic margin for estimator drift during the preceding
-turn. A failed soft-trigger compaction may proceed only while the context stays
-below `hardLimit`, and no settings, background work, host protocol, or storage
-semantics are added.
+turn. In Default mode, a failed soft-trigger compaction may proceed only while
+the context stays below `hardLimit`. The selectable-mode amendment retains this
+budget but makes a required Codex compaction failure terminal for that run.

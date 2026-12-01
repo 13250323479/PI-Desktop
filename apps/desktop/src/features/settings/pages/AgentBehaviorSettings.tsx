@@ -8,6 +8,7 @@
  * destination.
  */
 import type { AppSettings, GlobalPermissionMode } from "@pi-desktop/shared";
+import { isContextCompactionMode, resolveContextCompactionMode } from "@pi-desktop/shared";
 import { useTranslation } from "react-i18next";
 import { SegmentedControl, SettingsToggle } from "../../../components/ui";
 import { SettingsMenuSelect } from "../../../components/settings/SettingsMenuSelect";
@@ -68,6 +69,22 @@ export function AgentBehaviorSettings({
       </SettingsCard>
 
       <SettingsCard title={t("settings.execution")}>
+        <SettingsRow
+          title={t("settings.contextCompactionMode")}
+          description={t("settings.contextCompactionModeDesc")}
+        >
+          <SettingsMenuSelect
+            label={t("settings.contextCompactionMode")}
+            value={resolveContextCompactionMode(settings.contextCompactionMode)}
+            onChange={(mode) => {
+              if (isContextCompactionMode(mode)) void saveSettings({ contextCompactionMode: mode });
+            }}
+            options={[
+              { id: "default", label: t("settings.contextCompactionModeDefault") },
+              { id: "codex", label: t("settings.contextCompactionModeCodex") },
+            ]}
+          />
+        </SettingsRow>
         <SettingsRow
           title={t("settings.foregroundCacheWarming")}
           description={t("settings.foregroundCacheWarmingDesc")}

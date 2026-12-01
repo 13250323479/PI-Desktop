@@ -23,17 +23,16 @@ test("speech IPC is on the typed whitelist and renderer API", async () => {
   assert.match(protocol, /speechGetStatus: "pi-desktop\/speech\/getStatus"/);
   assert.match(api, /IPC\.invoke\.speechGetStatus/);
   assert.match(api, /IPC\.invoke\.speechTranscribe/);
-  assert.match(api, /validateSpeechSettings/);
   assert.match(registerSrc, /registerSpeechIpc/);
 });
 
 
-test("settings reject an illegal speech protocol id", async () => {
-  const { validateSpeechSettings } = await import("@pi-desktop/shared");
+test("renderer settings reject an illegal speech protocol id", async () => {
+  const { validateSettingsWrite } = await import("../src/lib/api.ts");
   assert.throws(
     () =>
-      validateSpeechSettings({
-        transcribe: { providerId: "p", modelId: "m", protocol: "OpenAI Audio" },
+      validateSettingsWrite({
+        speech: { transcribe: { providerId: "p", modelId: "m", protocol: "OpenAI Audio" } },
       }),
     /protocol is invalid/,
   );

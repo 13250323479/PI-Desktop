@@ -11,8 +11,8 @@
 > dispatch and unchanged tool permissions.
 
 
-- Baseline Version: `0.4.22`
-- Date: `2026-10-08`
+- Baseline Version: `0.4.23`
+- Date: `2026-12-01`
 - Status: `Frozen for implementation details (indefinite local permission approvals + Plan checkpoint artifact + approval/execution startup fence + protocol v11 + schema v16 + host-owned plugin session import/read/update/delete P0/P1 + selectable shell catalog + icon-free composer prompt row + turn-boundary context checkpoint compaction + session-scoped work panel + edge-specific work-panel/chat resize ownership + models.dev chat model catalog + provider/runtime safety + M5 hardening + settings IA + project archive + sidebar organization + app update delivery + three-platform release + Extensions page density and theme-readable actions + custom global UI font + ChatGPT-style logical project groups + categorized plugin providers in Add Service)`
 - Language policy: **English-first**
 - Backend policy: **Rust host core + pi agent sidecar**
@@ -57,6 +57,11 @@
 > reveals one-sentence introductions on hover or keyboard focus. Provider count
 > is not capped per plugin. Empty model declarations discover models only after
 > the user saves a key; the Host reuses existing rows and secret storage.
+> `0.4.23` adds the opt-in Context compaction mode menu in Settings → Behavior
+> → Execution through [Selectable context compaction](../adr/selectable-context-compaction.md).
+> Default preserves the existing algorithm; Codex uses a local handoff summary,
+> recent user texts and fail-fast behavior. This is a documentation baseline
+> revision, not an application release, protocol or database-schema bump.
 > `0.4.10` replaces destructive work-panel clearing on conversation switches
 > with runtime session-scoped contexts through D142 / ADR 0028.
 > `0.4.11` adopts turn-boundary model-context checkpoint compaction through
@@ -64,9 +69,9 @@
 > context-recovery amendment in ADR 0049 adds a durable retained-tail
 > fallback for automatic compaction failures. D200 / ADR 0061 derives the
 > budgets from the model window instead of settings and removes the compaction
-> settings. D203 / ADR 0064 then rebuilds the mechanism to match Codex:
-> compaction is inline only, a checkpoint carries the summary plus the latest
-> active user message only while a turn continues; completed turns
+> settings (the algorithm menu is added in `0.4.23`). D203 / ADR 0064 then
+> rebuilds the inline mechanism. In Default, a checkpoint carries the summary
+> plus the latest active user message only while a turn continues; completed turns
 > carry no naked historical user messages. The model-facing `new_context` tool
 > and two budget reminders are
 > back, each compaction adds a transcript row and one warning, and a
@@ -198,13 +203,18 @@
     `project.set`; group sessions and context default to the primary root,
     while explicit absolute paths under registered group roots use host
     canonical containment**
-43. Context management: **pi-native checkpoint summaries in Codex's shape —
-     inline compaction at the deterministic pre-request hard guard, the summary
-     plus only the latest active user message while a turn continues (and no
-     naked historical user messages after a completed turn), durable host
-     checkpoints, and one overflow retry. The model can request a new window through
-     `new_context`; every compaction adds a transcript row and one warning.
-     No user-facing settings**
+43. Context management: **inline checkpoint compaction at 90% of the derived
+    safe hard limit, with calibrated usage, a hard pre-request guard, durable
+    Host checkpoints and one overflow retry. Settings → Behavior → Execution
+    selects Default (existing) or opt-in Codex for the next run; running parents
+    and children retain their launch choice. Default keeps its active-task
+    retention and recovery. Codex keeps recent user text before a local handoff
+    summary, may trim oldest exchanges, and stops on required summary failure
+    without a new retained-tail fallback. Stored checkpoint mode governs
+    restoration. Native Pi sessions use upstream behavior. `new_context`,
+    transcript rows and warnings remain; budgets are not user-configurable.**
+    See [Selectable context compaction](../adr/selectable-context-compaction.md)
+    and [runtime §5.1](03-runtime/02-agent-runtime.md#51-context-checkpoint-protection-d158d203-adr-0030004900610064).
 44. Plan tools and policy: **Read / Glob / Grep / BrowserPreview / Bash plus
     `EnterPlanMode` and `SubmitPlan`; Write/Edit/plugin and
     unknown tools are denied. Bash follows `ask`, `accept-edits`, or `auto`, so

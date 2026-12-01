@@ -3,6 +3,10 @@
 - Status: Accepted
 - Date: 2026-08-31
 - Amends: ADR 0064 / D203
+- Scope amendment: [Selectable context compaction](selectable-context-compaction.md)
+  keeps these retention rules for Default and legacy checkpoints. Codex
+  checkpoints use their stored mode to restore multiple recent user texts;
+  opting in accepts the task-boundary tradeoff described here.
 
 ## Context
 

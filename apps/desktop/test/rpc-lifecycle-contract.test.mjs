@@ -262,21 +262,22 @@ test("app quit waits for one idempotent teardown before allowing the follow-up q
 
 test("settings writes validate without applying read defaults", async () => {
   const settingsIpc = await readMainModule("ipc/settings-ipc.ts");
+  const settingsValuesSource = await readFile(new URL("../src/lib/settings-values.ts", import.meta.url), "utf8");
   assert.match(settingsIpc, /const validatedSettings = validateSettingsWrite\(settings\)/);
   // Assert the exact write argument independently of the RPC receiver and acknowledgement type.
   assert.match(settingsIpc, /\.call(?:<[^>\n]+>)?\("settings\.set", validatedSettings\)/);
   assert.doesNotMatch(settingsIpc, /\("settings\.set", normalizedSettings\)/);
-  assert.match(apiSource, /export function validateSettingsWrite/);
+  assert.match(settingsValuesSource, /export function validateSettingsWrite/);
   assert.match(apiSource, /invoke\(IPC\.invoke\.settingsSet, validateSettingsWrite\(settings\)\)/);
   assert.match(mainSource, /hasOwnProperty\.call\(value, "defaultCommandShell"\)/);
   assert.match(mainSource, /COMMAND_SHELL_INVALID/);
-  assert.match(apiSource, /hasOwnProperty\.call\(value, "defaultCommandShell"\)/);
-  assert.match(apiSource, /normalizeLargePasteThreshold/);
-  assert.match(apiSource, /hasOwnProperty\.call\(value, "largePasteThreshold"\)/);
-  assert.match(apiSource, /resolveFontScale/);
-  assert.match(apiSource, /hasOwnProperty\.call\(value, "fontScale"\)/);
+  assert.match(settingsValuesSource, /hasOwnProperty\.call\(value, "defaultCommandShell"\)/);
+  assert.match(settingsValuesSource, /normalizeLargePasteThreshold/);
+  assert.match(settingsValuesSource, /hasOwnProperty\.call\(value, "largePasteThreshold"\)/);
+  assert.match(settingsValuesSource, /resolveFontScale/);
+  assert.match(settingsValuesSource, /hasOwnProperty\.call\(value, "fontScale"\)/);
   assert.doesNotMatch(mainSource, /planApprovalPermissionMode/);
-  assert.doesNotMatch(apiSource, /planApprovalPermissionMode/);
+  assert.doesNotMatch(settingsValuesSource, /planApprovalPermissionMode/);
 });
 
 test("renderer notification drops silently when the render frame is disposed", () => {

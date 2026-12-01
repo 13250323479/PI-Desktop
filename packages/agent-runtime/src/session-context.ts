@@ -16,9 +16,11 @@ import { recoverMalformedToolCalls } from "./tool-call-recovery.js";
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { checkpointFallback } from "@pi-desktop/shared";
+import { isCodexCompaction } from "./checkpoint-tail.js";
 import {
   createBranchSummaryMessage,
   createCompactionSummaryMessage,
+  createCodexCompactionSummaryMessage,
 } from "./pi-runtime-messages.js";
 import type { Entry } from "./pi-runtime-types.js";
 import {
@@ -76,10 +78,11 @@ export function sessionEntryToContextMessages(
         checkpointFallback(details) === undefined &&
         entry.summary.trim().length > 0 && reasoning.length === 0 &&
         tail.length === 1 && tail[0]?.role === "user";
-      const summary = createCompactionSummaryMessage(
-        entry.summary, entry.tokensBefore, entry.timestamp, Boolean(resume),
-      );
-      return resume
+      const codex = isCodexCompaction(details);
+      const summary = codex
+        ? createCodexCompactionSummaryMessage(entry.summary, entry.tokensBefore, entry.timestamp)
+        : createCompactionSummaryMessage(entry.summary, entry.tokensBefore, entry.timestamp, Boolean(resume));
+      return (codex && reasoning.length === 0) || resume
         ? [...system, ...tail, summary]
         : [...system, summary, ...reasoning, ...tail];
     }

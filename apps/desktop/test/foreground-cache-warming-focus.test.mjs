@@ -119,6 +119,15 @@ test("saved prompt settings invalidate before resolving without overriding a lat
     ["agent.invalidateCacheWarming", { all: true }],
     ["agent.invalidateCacheWarming", { all: true }],
   ]);
+
+  effects.length = 0;
+  await set({ contextCompactionMode: "codex" });
+  await set({ contextCompactionMode: "codex" });
+  await set({ contextCompactionMode: "default" });
+  assert.deepEqual(effects, [
+    ["agent.invalidateCacheWarming", { all: true }],
+    ["agent.invalidateCacheWarming", { all: true }],
+  ]);
 });
 
 test("only committed classifier secret changes invalidate warming", async () => {

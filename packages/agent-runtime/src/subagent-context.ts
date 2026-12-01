@@ -26,6 +26,9 @@ import type {
   Usage,
   UserMessage,
 } from "@earendil-works/pi-ai";
+import { resolveContextCompactionMode, type ContextCompactionMode } from "@pi-desktop/shared";
+import { generateCodexCompaction } from "./codex-compaction.js";
+import { harvestRetainedReasoning, retainedReasoningToMessages } from "./reasoning-replay.js";
 import {
   automaticCompactionThresholdFor,
   contextBudgetFor,
@@ -42,18 +45,18 @@ import {
 } from "./output-cap.js";
 import {
   COMPACTION_SUMMARY_RETRY_POLICY,
-  addSummaryUsage,
-  compactionSummaryInputLimit,
-  compactionSummaryOutputBudget,
-  compactionSummaryReserveTokens,
   estimateSummaryPromptTokens,
-  planSummaryChunks,
   reduceSummaryInput,
   type CompactionSummaryInput,
 } from "./compaction-summary-input.js";
+import { planSummaryRequestChunks, runChunkedCompaction } from "./compaction-summary-runner.js";
 import { prepareCompaction } from "./pi-runtime-compaction-plan.js";
 import { generateSummaryWithUsage } from "./pi-runtime-compaction-summary.js";
-import { createCompactionSummaryMessage, type CompactionSummaryMessage } from "./pi-runtime-messages.js";
+import {
+  createCodexCompactionSummaryMessage,
+  createCompactionSummaryMessage,
+  type CompactionSummaryMessage,
+} from "./pi-runtime-messages.js";
 import type { CompactionSettings, Entry, MessageEntry } from "./pi-runtime-types.js";
 import type { UsageObserver } from "./request-usage.js";
 import { ESTIMATED_TEXT_CHARS_PER_TOKEN } from "./pi-runtime-estimates.js";
@@ -143,15 +146,16 @@ export function delegateSummaryModels(
 
 /**
  * Decide the context for a delegate's next provider request. Below the shared
- * 90% automatic trigger nothing changes; at or above it the run compacts
- * synchronously, then degrades, and only then reports the hard-limit overflow
- * its caller turns into `SUBAGENT_CONTEXT_OVERFLOW`.
+ * 90% automatic trigger nothing changes. Default compacts then degrades before
+ * reporting a hard-limit overflow; Codex stops on any failed summary or budget
+ * recheck without installing a replacement context.
  */
 export async function prepareDelegateTurnContext(input: {
   /** The delegate agent's current in-memory messages. */
   messages: AgentMessage[];
   /** The model whose resolved output cap defines this request's hard limit. */
   model: Model<Api>;
+  contextCompactionMode?: ContextCompactionMode;
   /** New text the next provider request will append after any checkpoint. */
   additionalMessages?: AgentMessage[];
   /** Provider-visible prompt/tool overhead, separate from transcript rows. */
@@ -184,7 +188,10 @@ export async function prepareDelegateTurnContext(input: {
     return { kind: "unchanged" };
   }
 
-  const compacted = await compactDelegateContext(input, budget);
+  const codex = resolveContextCompactionMode(input.contextCompactionMode) === "codex";
+  const compacted = codex
+    ? await compactDelegateCodexContext(input, budget)
+    : await compactDelegateContext(input, budget);
   if (compacted) {
     const fit = delegateContextBudgetFor(
       input.model,
@@ -197,6 +204,7 @@ export async function prepareDelegateTurnContext(input: {
       return { kind: "compacted", ...compacted };
     }
   }
+  if (codex) throw new Error("Codex context compaction failed: the checkpoint exceeds the safe model budget");
 
   const degraded = degradedDelegateMessages(
     input.messages,
@@ -260,6 +268,56 @@ function delegateContextBudgetFor(
   return { ...estimate, tokens: Math.max(estimate.tokens, requestTokens) };
 }
 
+/** Keep ordered provider history and just the current checkpoint for a Codex handoff. */
+async function compactDelegateCodexContext(
+  input: Parameters<typeof prepareDelegateTurnContext>[0],
+  budget: ContextBudget,
+): Promise<{ messages: AgentMessage[]; tokensBefore: number; summaryUsage?: Usage }> {
+  const latestSummary = input.messages.reduce(
+    (latest, message, index) => isCompactionSummary(message) ? index : latest, -1,
+  );
+  const messages = input.messages.filter((message, index) =>
+    !isCompactionSummary(message) || index === latestSummary,
+  );
+  const result = await generateCodexCompaction({
+    messages,
+    systemPrompt: input.systemPrompt,
+    model: input.model,
+    models: input.summaryModels(),
+    budget,
+    tokensBefore: budget.tokens,
+    thinkingLevel: input.thinkingLevel,
+    signal: input.signal,
+  });
+  if (input.signal.aborted || (!result.ok && result.error.code === "aborted")) {
+    throw new DOMException("Turn aborted while compacting context", "AbortError");
+  }
+  if (!result.ok) {
+    throw new Error(`Codex context compaction failed: ${result.error.message}`, { cause: result.error });
+  }
+  const { summary, retainedTail, tokensBefore, usage } = result.value;
+  const timestamp = Date.now();
+  const checkpoint = createCodexCompactionSummaryMessage(summary, tokensBefore, timestamp);
+  // Only the compatible Completions field permits synthetic replay. Signed
+  // traces from other adapters remain untouched in the summary request above.
+  const requiresReasoning = input.model.api === "openai-completions" &&
+    (input.model.compat as { requiresReasoningContentOnAssistantMessages?: boolean } | undefined)
+      ?.requiresReasoningContentOnAssistantMessages === true;
+  const reasoning = requiresReasoning ? retainedReasoningToMessages(
+    harvestRetainedReasoning(messages.filter(message => message.role === "assistant" &&
+      message.api === input.model.api && message.provider === input.model.provider && message.model === input.model.id)),
+    timestamp,
+    { api: input.model.api, provider: input.model.provider, model: input.model.id },
+  ) : [];
+  return {
+    messages: reasoning.length > 0
+      ? [checkpoint, ...reasoning, ...retainedTail]
+      : [...retainedTail, checkpoint],
+    tokensBefore,
+    summaryUsage: usage,
+  };
+}
+
 /**
  * Compact through desktop-owned primitives, shaped the way the session's
  * checkpoint is shaped: pi's three contiguous ranges are summarized as one,
@@ -280,19 +338,13 @@ async function compactDelegateContext(
 ): Promise<
   { messages: AgentMessage[]; tokensBefore: number; summaryUsage?: Usage } | undefined
 > {
-  // A prior in-memory compaction left its summary message at the head; it
-  // threads into the next summary as `previousSummary` instead of being
-  // summarized a second time. The delegate's state keeps its system row at
-  // the head, so the detection — and the compactable range — start past
-  // it: reading index 0 made every in-run boundary compaction see the
-  // system row, `previousSummary` never threaded, and the earlier
-  // checkpoint summary was re-summarized under the from-scratch prompt.
-  // The system row itself is never compactable; the caller reinstalls it.
-  const historyOffset = input.messages[0]?.role === "system" ? 1 : 0;
-  const head = input.messages[historyOffset];
-  const previousSummary = isCompactionSummary(head) ? head.summary : undefined;
-  const compactable = input.messages.slice(
-    historyOffset + (previousSummary === undefined ? 0 : 1),
+  // A Codex checkpoint follows its retained users; a legacy checkpoint leads
+  // them. Thread the latest summary once under either ordering, including a
+  // resumed delegate whose prior run used a different mode. System state is
+  // never compactable; the caller reinstalls it.
+  const previousSummary = input.messages.filter(isCompactionSummary).at(-1)?.summary;
+  const compactable = input.messages.filter(message =>
+    message.role !== "system" && !isCompactionSummary(message),
   );
   const prepared = prepareCompaction(delegateMessageEntries(compactable), {
     enabled: true,
@@ -327,50 +379,36 @@ async function compactDelegateContext(
       // the chars/3.5 baseline under-counts (issue #2364) — so the shared
       // chunk planner splits it into requests that each fit, the same
       // machinery the session compaction uses (issue #827).
-      const chunks = planSummaryChunks(summaryInput, {
-        summaryInputLimit: compactionSummaryInputLimit({
-          hardLimit: budget.hardLimit,
-          requestHeadroom: budget.requestHeadroom,
-          modelMaxTokens: input.model.maxTokens,
-        }),
-        reserveTokens: compactionSummaryReserveTokens({
-          previousSummary: summaryInput.previousSummary,
-          outputBudget: compactionSummaryOutputBudget({
-            requestHeadroom: budget.requestHeadroom,
-            modelMaxTokens: input.model.maxTokens,
-          }),
-        }),
-      });
+      const chunks = planSummaryRequestChunks(summaryInput, input.model, budget);
       if (!chunks) return undefined;
       chunkedRequests = chunks;
     }
   }
 
-  let runningSummary = summaryInput.previousSummary;
-  let summaryUsage: Usage | undefined;
-  for (const chunk of chunkedRequests ?? [summaryInput.messagesToSummarize]) {
-    const result = await generateSummaryWithUsage(
-      chunk,
-      input.summaryModels(),
-      input.model,
-      budget.requestHeadroom,
-      undefined,
-      runningSummary,
-      input.thinkingLevel,
-      COMPACTION_SUMMARY_RETRY_POLICY,
-      undefined,
-      input.signal,
-    );
-    if (!result.ok) {
-      if (result.error.code === "aborted" || input.signal.aborted) {
-        // A stop that landed mid-summary is an abort, not a compaction failure.
-        throw new Error("Turn aborted while compacting context");
-      }
-      return undefined;
+  const summarized = await runChunkedCompaction(
+    { ...prepared.value, ...summaryInput, retainedTail: [],
+      fileOps: { read: new Set<string>(), written: new Set<string>(), edited: new Set<string>() } },
+    chunkedRequests ?? [summaryInput.messagesToSummarize],
+    async (step) => {
+      const result = await generateSummaryWithUsage(
+        step.messagesToSummarize, input.summaryModels(), input.model, budget.requestHeadroom,
+        undefined, step.previousSummary, input.thinkingLevel,
+        COMPACTION_SUMMARY_RETRY_POLICY, undefined, input.signal,
+      );
+      return result.ok ? { ok: true, value: {
+        summary: result.value.text, usage: result.value.usage,
+        tokensBefore: step.tokensBefore, retainedTail: [],
+      } } : result;
+    },
+  );
+  if (!summarized.ok) {
+    if (summarized.error.code === "aborted" || input.signal.aborted) {
+      throw new Error("Turn aborted while compacting context");
     }
-    runningSummary = result.value.text;
-    summaryUsage = addSummaryUsage(summaryUsage, result.value.usage);
+    return undefined;
   }
+  const runningSummary = summarized.value.summary;
+  const summaryUsage = summarized.value.usage;
   return {
     messages: [
       createCompactionSummaryMessage(

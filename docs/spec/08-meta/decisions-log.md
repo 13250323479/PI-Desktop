@@ -1,7 +1,7 @@
 # Decisions Log
 
-> Baseline delta: `0.3.0` → `0.4.22`
-> Date: `2026-10-08`
+> Baseline delta: `0.3.0` → `0.4.23`
+> Date: `2026-12-01`
 > Status: Accepted for implementation
 
 This log freezes previously open questions into concrete decisions.
@@ -9,6 +9,17 @@ This log freezes previously open questions into concrete decisions.
 Entries backed by an ADR carry a one-sentence decision and point at the ADR,
 which holds the context and rationale. Entries without an ADR keep their full
 text here.
+
+## 2026-12-01 — Selectable context compaction
+
+Baseline 0.4.23 amends clause 43 and the no-settings scope of D200/D203:
+Settings → Behavior → Execution offers Default (existing) and opt-in Codex local
+summaries from the next run, with stored-mode restoration and no fresh fallback
+on Codex failure. D275's task-boundary rule and D445/D617's reduction/recovery
+rules remain the Default behavior. Budgets, full transcripts and native Pi
+sessions retain their existing contracts. See
+[Selectable context compaction](../../adr/selectable-context-compaction.md)
+(accepted for implementation; implementation and validation pending).
 
 ## A. High-priority architecture decisions
 

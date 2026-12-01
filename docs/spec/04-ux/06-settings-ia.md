@@ -458,8 +458,9 @@ Card order is **Session defaults → Execution → Computer use**.
   Settings picker opens the same way. The closed trigger sizes to the current
   label, capped by the settings control column.
 - **Execution** card: the background-job continuation switch, the
-  **Codemode scripts** switch, the infinite provider retry switch and the
-  app-wide **Scheduled tasks** switch. The Codemode switch persists as optional
+  **Codemode scripts** switch, the infinite provider retry switch, the
+  **Context compaction mode** menu and the app-wide **Scheduled tasks** switch.
+  The Codemode switch persists as optional
   `AppSettings.codemodeEnabled`, off when absent; it offers the Agent-mode
   `codemode` tool and states that every nested call still uses the permission
   mode and approvals (ADR codemode-sandbox-boundary). The retry switch is off by default and explains
@@ -486,14 +487,32 @@ Card order is **Session defaults → Execution → Computer use**.
   the default, fallback, and no-effective-shell cases. A Bash turn verifies its
   pinned ID/dialect before execution. The row renders the same menu select as
   the permission mode beside it and the Appearance pickers.
-- Context management has **no card and no controls** (D200 / ADR 0061, kept by
-  D203 / ADR 0064). Automatic protection is always on and its budgets and
-  retention limits are derived from the active model's window, so there is
-  nothing a user could tune from here — the reference implementation does not
-  expose these values either. Settings search indexes no compaction keys.
-  Manual `/compact` remains available from the command palette for an idle
-  session; the transcript shows where each compaction happened and the context
-  usage inspector shows whether a checkpoint is installed.
+- **Context compaction mode** in Execution uses `SettingsRow` and
+  `SettingsMenuSelect`, with **Default (existing)** and **Codex** choices. It
+  saves `AppSettings.contextCompactionMode?: "default" | "codex"`; absent or
+  invalid persisted values show Default, while explicit invalid writes are
+  rejected. Reopening Settings shows the saved choice and uses the existing
+  save/error feedback. Keyboard selection, focus and accessible names follow
+  the shared menu pattern, with labels and descriptions localized in all
+  supported languages.
+  Default keeps the existing summary, active-task retention and recovery.
+  Codex uses a local handoff summary and recent user text; trimming may lose
+  older details, and keeping historical prompts may blur task boundaries.
+  The handoff describes completed work and current state, with the newest
+  prompt authoritative for the next task. The description explains this opt-in
+  tradeoff and that a failed required Codex summary stops the run. Saved changes
+  apply on the next run in existing and new sessions; running parents and
+  children keep their launch choice. Native Pi sessions use upstream behavior.
+  Settings search indexes the row and description, including localized
+  context-compaction terms and `Codex`, and navigates to the Execution row.
+  See [Selectable context compaction](../../adr/selectable-context-compaction.md).
+- Automatic context protection stays enabled; its budgets and retention caps
+  remain derived from the active model, without tuning controls or a separate
+  context-management card. The deprecated `contextCompaction` setting is ignored,
+  and the internal `summary` / `fresh_window` override is not this menu.
+  Manual `/compact` remains available for an idle session; the transcript and
+  usage inspector retain the existing checkpoint rows, warnings and inspection.
+
 Speech bindings (`AppSettings.speech`) are **not a Settings surface** (ADR
 0291). The host keeps the speech capability and the `speech/*` IPC for plugins
 and for bindings that are already stored, but nothing here picks a
@@ -1172,9 +1191,11 @@ system while preserving their different data ownership:
 17. Developer tools remain unavailable by default; enabling developer mode
     unlocks the localized Settings action and platform shortcuts, persists
     across restart, and disabling it closes an open console
-18. Context management exposes no settings at all; protection is always on and
-    its budgets scale with the active model's context window, so no persisted
-    value can leave a small-window model uncompactable or the guard disabled
+18. Context management exposes only Default (existing) / Codex selection under
+    Behavior → Execution. Protection stays on and budgets scale with the active
+    model; the saved choice takes effect on the next run and native Pi keeps
+    upstream behavior. Reopening Settings preserves the selection; keyboard
+    selection and search work, and Codex failure semantics are explained.
 19. The default operating-mode selector contains Agent, Plan, and Goal; legacy
     Chat values migrate to Plan and do not reappear as a selectable option
 20. Command shell selection persists a platform-valid catalog ID, exposes

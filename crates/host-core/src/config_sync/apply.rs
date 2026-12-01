@@ -106,6 +106,27 @@ pub(crate) fn validate_application_references(st: &AppState, payload: &Value) ->
     Ok(())
 }
 
+fn apply_application_settings(st: &AppState, payload: &Value) -> Result<()> {
+    crate::rpc::settings_values::validate_context_compaction_mode(payload)
+        .map_err(|message| anyhow!("CONFIG_SYNC_INVALID: {message}"))?;
+    validate_application_references(st, payload)?;
+    let mut current = st.db.get_setting("app")?.unwrap_or_else(|| json!({}));
+    if let (Some(current), Some(incoming)) = (current.as_object_mut(), payload.as_object()) {
+        for field in domains::PORTABLE_APPLICATION_FIELDS {
+            if !incoming.contains_key(*field) {
+                current.remove(*field);
+            }
+        }
+        current.extend(
+            incoming
+                .iter()
+                .filter(|(name, _)| domains::PORTABLE_APPLICATION_FIELDS.contains(&name.as_str()))
+                .map(|(name, value)| (name.clone(), value.clone())),
+        );
+    }
+    st.db.set_setting("app", &current)
+}
+
 fn apply_entity(
     st: &mut AppState,
     config: &mut StoredConfig,
@@ -113,26 +134,7 @@ fn apply_entity(
     entity: &PortableEntity,
 ) -> Result<()> {
     if entity.domain == domains::DOMAIN_APPLICATION {
-        validate_application_references(st, &entity.payload)?;
-        let mut current = st.db.get_setting("app")?.unwrap_or_else(|| json!({}));
-        if let (Some(current), Some(incoming)) =
-            (current.as_object_mut(), entity.payload.as_object())
-        {
-            for field in domains::PORTABLE_APPLICATION_FIELDS {
-                if !incoming.contains_key(*field) {
-                    current.remove(*field);
-                }
-            }
-            current.extend(
-                incoming
-                    .iter()
-                    .filter(|(name, _)| {
-                        domains::PORTABLE_APPLICATION_FIELDS.contains(&name.as_str())
-                    })
-                    .map(|(name, value)| (name.clone(), value.clone())),
-            );
-        }
-        return st.db.set_setting("app", &current);
+        return apply_application_settings(st, &entity.payload);
     }
     if entity.domain == domains::DOMAIN_PROVIDERS {
         let provider_id = entity
@@ -772,4 +774,104 @@ pub(crate) fn recover_import_journal(
         .or_else(|| base.clone())
         .unwrap_or_else(empty_manifest);
     apply_bundle_locked(st, config, key, base.as_ref(), &local_before, bundle)
+}
+
+#[cfg(test)]
+mod context_compaction_tests {
+    use super::*;
+
+    fn capture_application(state: &mut AppState) -> RevisionManifest {
+        let mut categories = CategorySelection::default();
+        for domain in domains::ALL_DOMAINS {
+            categories.0.insert(domain.into(), false);
+        }
+        categories
+            .0
+            .insert(domains::DOMAIN_APPLICATION.into(), true);
+        domains::capture(
+            state,
+            &VaultKey([0; 32]),
+            &categories,
+            false,
+            &BTreeMap::new(),
+            &domains::ProjectIdentityOverrides::default(),
+        )
+        .unwrap()
+        .manifest
+    }
+
+    #[test]
+    fn context_compaction_sync_export_merge_import_preserves_other_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = AppState::open(dir.path()).unwrap();
+        let initial = json!({
+            "contextCompactionMode": "default", "theme": "dark", "language": "en",
+            "developerMode": true, "contextCompaction": { "enabled": false }
+        });
+        state.db.set_setting("app", &initial).unwrap();
+        let base = capture_application(&mut state);
+        assert_eq!(base.entities[0].payload["contextCompactionMode"], "default");
+        assert!(base.entities[0].payload.get("developerMode").is_none());
+        assert!(base.entities[0].payload.get("contextCompaction").is_none());
+        let mut local_settings = initial.clone();
+        local_settings["theme"] = json!("light");
+        state.db.set_setting("app", &local_settings).unwrap();
+        let local = capture_application(&mut state);
+        let mut remote = base.clone();
+        remote.entities[0].payload["contextCompactionMode"] = json!("codex");
+        domains::refresh_digest(&mut remote.entities[0]);
+        let merged = merge::three_way(Some(&base), &local, Some(&remote)).unwrap();
+        assert!(merged.conflicts.is_empty());
+        apply_application_settings(&state, &merged.entities[0].payload).unwrap();
+        let stored = state.db.get_setting("app").unwrap().unwrap();
+        assert_eq!(stored["contextCompactionMode"], "codex");
+        assert_eq!(stored["theme"], "light");
+        assert_eq!(stored["language"], "en");
+        assert_eq!(stored["developerMode"], true);
+        assert_eq!(stored["contextCompaction"], initial["contextCompaction"]);
+        assert_eq!(
+            capture_application(&mut state).entities[0].payload["contextCompactionMode"],
+            "codex"
+        );
+        let mut imported = merged.entities[0].payload.clone();
+        imported["contextCompactionMode"] = json!("default");
+        apply_application_settings(&state, &imported).unwrap();
+        assert_eq!(
+            state.db.get_setting("app").unwrap().unwrap()["contextCompactionMode"],
+            "default"
+        );
+    }
+
+    #[test]
+    fn context_compaction_sync_rejects_invalid_import_without_changing_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::open(dir.path()).unwrap();
+        let initial = json!({ "contextCompactionMode": "codex", "theme": "light" });
+        state.db.set_setting("app", &initial).unwrap();
+        for invalid in [
+            json!(null),
+            json!("future"),
+            json!(true),
+            json!(1),
+            json!({}),
+            json!([]),
+        ] {
+            let error = apply_application_settings(
+                &state,
+                &json!({
+                    "contextCompactionMode": invalid, "theme": "dark"
+                }),
+            )
+            .unwrap_err();
+            assert!(error
+                .to_string()
+                .starts_with("CONFIG_SYNC_INVALID: contextCompactionMode"));
+            assert_eq!(state.db.get_setting("app").unwrap().unwrap(), initial);
+        }
+        // A bundle produced before this setting existed still imports normally.
+        apply_application_settings(&state, &json!({ "theme": "dark" })).unwrap();
+        let stored = state.db.get_setting("app").unwrap().unwrap();
+        assert!(stored.get("contextCompactionMode").is_none());
+        assert_eq!(stored["theme"], "dark");
+    }
 }

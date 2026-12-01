@@ -187,6 +187,18 @@ previously synchronized files omitted by the new package. Each file is replaced
 atomically; an import journal is recovery bookkeeping, not a transaction over
 the whole filesystem.
 
+The `application` portable-field allowlist includes `contextCompactionMode`
+(`"default" | "codex"`). Export, merge and import preserve a valid choice;
+explicit invalid imported values are rejected at the application adapter just
+as explicit settings writes are. Old snapshots without the optional field
+remain valid and resolve to Default when no choice is stored; invalid local
+persisted reads also resolve to Default. The deprecated `contextCompaction`
+field does not select the algorithm. Applying a synced choice affects the next
+run on the receiving Host, including existing sessions, while running parents
+and children keep their launch snapshot. This uses the existing settings KV
+format, with no database column or protocol-version change. See
+[agent runtime §5.1](02-agent-runtime.md#51-context-checkpoint-protection-d158d203-adr-0030004900610064).
+
 ## 5. Settings workflow
 
 The Settings → Cloud sync destination is available in development and

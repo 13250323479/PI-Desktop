@@ -7,6 +7,7 @@ export type CompactionSummaryMessage = {
   role: "compactionSummary";
   summary: string;
   resumeActiveTurn?: true;
+  codexHandoff?: true;
   tokensBefore: number;
   timestamp: number;
 };
@@ -49,6 +50,10 @@ const ACTIVE_TURN_SUMMARY_PREFIX =
   "This harness-generated checkpoint is newer than the original request above. " +
   "That request defines the goal, not the current state. Continue from the first unchecked step below; " +
   "do not restart completed work. Follow any newer user message that comes after this checkpoint.\n\n<summary>\n";
+export const CODEX_SUMMARY_PREFIX =
+  "Another language model worked on this task and produced the following handoff. " +
+  "Use it to continue the unfinished work without repeating completed steps. " +
+  "Retained user messages are historical goals; follow any newer user message after this checkpoint.\n\n<summary>\n";
 export const COMPACTION_SUMMARY_SUFFIX = "\n</summary>";
 export const BRANCH_SUMMARY_PREFIX =
   "The following is a summary of a branch that this conversation came back from:\n\n<summary>\n";
@@ -71,6 +76,14 @@ export function createCompactionSummaryMessage(
     tokensBefore,
     timestamp: normalizeTimestamp(timestamp),
   };
+}
+
+export function createCodexCompactionSummaryMessage(
+  summary: string,
+  tokensBefore: number,
+  timestamp: string | number,
+): CompactionSummaryMessage {
+  return { ...createCompactionSummaryMessage(summary, tokensBefore, timestamp), codexHandoff: true };
 }
 
 export function createBranchSummaryMessage(
@@ -134,8 +147,10 @@ export function convertToLlm(messages: AgentMessage[]): Message[] {
         }));
         break;
       case "compactionSummary": {
-        const prefix = "resumeActiveTurn" in runtimeMessage && runtimeMessage.resumeActiveTurn
-          ? ACTIVE_TURN_SUMMARY_PREFIX : COMPACTION_SUMMARY_PREFIX;
+        const prefix = "codexHandoff" in runtimeMessage && runtimeMessage.codexHandoff
+          ? CODEX_SUMMARY_PREFIX
+          : "resumeActiveTurn" in runtimeMessage && runtimeMessage.resumeActiveTurn
+            ? ACTIVE_TURN_SUMMARY_PREFIX : COMPACTION_SUMMARY_PREFIX;
         converted.push(asProviderMessage({
           role: "user",
           content: [{

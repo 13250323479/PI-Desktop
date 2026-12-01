@@ -1,7 +1,7 @@
 # PI-Desktop Spec
 
-> Frozen baseline: `0.4.20` · current app line: `0.14.x`
-> Updated: `2026-10-02`
+> Frozen documentation baseline: [`0.4.23`](00-baseline.md)
+> Updated: `2026-12-01`
 > Language: **English-first**
 > Stack: Electron + **Rust host core** + pi Agent Harness + user-installable plugins
 

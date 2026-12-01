@@ -19,6 +19,7 @@ export const ptBREntries: ChangelogEntry[] = [
       "Plugins podem adicionar entradas à barra lateral esquerda que abrem como páginas centrais e definir visualizações globais, por projeto ou por conversa; visualizações de projeto permanecem ao alternar entre conversas do mesmo projeto.",
       "Servidores MCP legados se reconectam após falhas temporárias de HTTP+SSE, em vez de ficarem inutilizáveis.",
       "Opcionalmente use scripts Codemode em sandbox, com execução limitada e auxiliares de modelos; desativado por padrão.",
+      "Escolha a compactação de contexto Padrão (atual) ou Codex em Configurações → Comportamento → Execução; a escolha vale a partir da próxima execução. Codex mantém textos recentes do usuário com um resumo de transição e interrompe a execução se o resumo falhar; detalhes antigos podem se perder e os limites entre tarefas ficar menos claros.",
       "Ative a reprodução de blocos de pensamento sem assinatura em modelos personalizados compatíveis com Anthropic; sem ativação, o comportamento existente permanece.",
       "Solicitações Chat Completions compatíveis com Mistral não recebem mais o campo store do OpenAI, que não é compatível.",
       "Rótulos de projeto em Recentes mantêm espaço ao lado de títulos longos; os projetos continuam acessíveis com zoom alto.",

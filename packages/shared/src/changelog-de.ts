@@ -19,6 +19,7 @@ export const deEntries: ChangelogEntry[] = [
       "Plugins können Einträge in der linken Seitenleiste hinzufügen, die als Seite in der Mitte öffnen, und Ansichten global, pro Projekt oder pro Unterhaltung festlegen; Projektansichten bleiben beim Wechsel zwischen Unterhaltungen desselben Projekts erhalten.",
       "Ältere MCP-Server verbinden sich nach vorübergehenden HTTP+SSE-Fehlern erneut, statt dauerhaft unbrauchbar zu bleiben.",
       "Aktiviere optional sandboxgeschützte Codemode-Skripte mit begrenzter Ausführung und Modellhilfen; standardmäßig deaktiviert.",
+      "Wähle unter Einstellungen → Verhalten → Ausführung die Kontextkompaktierung Standard (bisherig) oder Codex; sie gilt ab dem nächsten Lauf. Codex behält aktuelle Nutzertexte mit einer Übergabezusammenfassung und stoppt bei deren Fehlschlag; ältere Details können verloren gehen und Aufgabengrenzen verschwimmen.",
       "Aktiviere für benutzerdefinierte Anthropic-kompatible Modelle die Wiedergabe unsignierter Denkblöcke; ohne Aktivierung bleibt das bisherige Provider-Verhalten bestehen.",
       "Mistral-kompatible Chat-Completions-Anfragen erhalten kein nicht unterstütztes OpenAI-store-Feld mehr.",
       "Projektlabels in den zuletzt verwendeten Unterhaltungen behalten neben langen Titeln ihren Platz; Projekte bleiben auch bei hoher Zoomstufe erreichbar.",

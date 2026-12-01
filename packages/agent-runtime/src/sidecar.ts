@@ -47,6 +47,7 @@ import type {
   SubagentDefinition,
   ContextCompactionRecord,
   ContextCompactionSettings,
+  ContextCompactionMode,
   CommandShellOption,
   ModeTurnContext,
   PlanExecution,
@@ -156,6 +157,7 @@ type RuntimeParams = {
   projectInstructions?: ProjectInstructions;
   projectMemory?: string;
   compactionSettings?: ContextCompactionSettings;
+  contextCompactionMode?: ContextCompactionMode;
   attachmentsDir?: string;
   userMessageId?: string;
   sessionMessage?: SessionMessageOrigin;
@@ -286,6 +288,7 @@ async function runtimeFor(
   if (reusable) {
     reusable.setPluginSkills(pluginSkills);
     reusable.setCompactionSettings(params.compactionSettings);
+    reusable.setContextCompactionMode(params.contextCompactionMode);
     reusable.setInfiniteProviderRetry(params.infiniteProviderRetry === true);
     reusable.setBackgroundJobContinuationEnabled(params.backgroundJobContinuationEnabled === true);
     reusable.setFastMode(params.fastMode === true);
@@ -354,6 +357,7 @@ async function runtimeFor(
     history,
     compaction,
     compactionSettings: params.compactionSettings,
+    contextCompactionMode: params.contextCompactionMode,
     pluginTools,
     pluginSkills,
     trustedExtensions,

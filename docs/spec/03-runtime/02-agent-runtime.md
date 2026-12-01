@@ -527,8 +527,32 @@ preserve the existing session/checkpoint behavior while keeping the Rust host
 as the only durable session owner; OpenCode DCP remains an AGPL-3.0 behavioral
 reference only, not a linked or copied dependency.
 
-Compaction follows Codex's mechanism (ADR 0064, amended by D623): it remains
-inline at turn boundaries, and the model can request it through `new_context`.
+**Selectable algorithm.** [Selectable context compaction](../../adr/selectable-context-compaction.md)
+adds `AppSettings.contextCompactionMode?: "default" | "codex"`, exposed in
+Settings → Behavior → Execution. Absent or invalid persisted values resolve to
+`default`; explicit invalid writes are rejected at settings boundaries.
+Read-modify-write of unrelated preferences preserves a valid choice. The
+deprecated `contextCompaction` field remains ignored. The choice is a portable
+application preference in [configuration sync](22-config-sync.md), with the
+same validation on import.
+
+The owning Host supplies the choice on both Desktop and headless launches,
+including creation and reuse of an idle runtime. Saving applies to the next
+run in existing and new sessions; a running parent and its children keep their
+launch snapshot. Ordinary prompts, approved execution and manual `/compact`
+resolve the same preference. Prewarmed launch state must not reuse a stale
+choice. Native Pi sessions continue to use the upstream compaction mechanism.
+
+The mode selects summary generation, successful retention and failure policy;
+it does not change the budget or the internal `summary` / `fresh_window`
+override. Default preserves the released behavior described below. Both modes
+share calibrated usage, headroom, hard-limit checks, hooks, cancellation,
+provider identity/authentication/headers, usage accounting, durable checkpoint
+installation, transcript rows and warnings. Required reasoning replay and
+signed-provider validity remain mandatory in summary and continuation requests.
+
+Compaction retains the inline lifecycle of ADR 0064 (amended by D623): it runs
+at turn boundaries, and the model can request it through `new_context`.
 Automatic compaction starts at 90% of the derived `hardLimit`; there is no
 background pre-computation.
 
@@ -548,13 +572,13 @@ For every pi loop turn:
    proceeds unchanged (a budget reminder may be added to that request)
 4. at or above the 90% trigger, or when the model called `new_context`,
    compaction runs synchronously before the next provider request. In the
-   summary family, generation is mandatory; the runtime preflights the summary
-   input against the model window, reduces it once, and then splits a range that
-   still does not fit into chunks that each do, so a prompt too large for one
-   request is summarized by several (ADR 0302). An automatic summary failure
-   first attempts a deterministic retained-tail checkpoint. If a soft-trigger
-   compaction fails but the request remains below `hardLimit`, the unchanged
-   context may proceed; once the hard boundary is reached, failure is terminal.
+   summary family, generation uses the selected algorithm. Default preflights
+   the input, reduces it once, then uses bounded chunks if needed (ADR 0302).
+   An automatic Default summary failure first attempts a retained-tail
+   checkpoint; a failed soft-trigger compaction may proceed unchanged below
+   `hardLimit`, but failure at the hard boundary is terminal. Codex trims
+   oldest complete exchanges when oversized and stops the run on a required
+   compaction failure, even below the hard boundary, without a new fallback.
 5. successful generation or deterministic recovery first appends the
    checkpoint through host-core, then installs its summary plus the applicable
    retained tail as the runtime context for the next provider request; every
@@ -567,12 +591,15 @@ without persisting anything or changing the active checkpoint; installation
 re-estimates, appends through host-core, updates the active checkpoint, and
 emits `compaction_end`. The blocking path composes the two back to back.
 
-**What survives a checkpoint.** A successful checkpoint leaves the model context
-as the summary plus, at most, one **user** message; assistant and tool messages
-are dropped from model context and remain in the visible transcript. The
+**What survives a Default checkpoint.** A successful Default checkpoint leaves
+the model context as the summary plus, at most, one **user** message; assistant
+and tool messages are dropped from model context and remain in the visible
+transcript. The
 runtime-owned preparation chooses the cut point and preserves turn-boundary
 and split-turn handling, then folds the split-turn prefix and recent tail back
 into the summary input so the summary covers the whole compacted range.
+Default serializes the conversation as text for the existing fixed-section
+summary and incremental-update templates.
 
 A **retained-tail fallback** is the exception, because no summary covers its
 range: it keeps the real recent window — the newest contiguous messages of the
@@ -613,9 +640,8 @@ decides what a *successful* checkpoint leaves behind:
 
 The retained-tail mode and shape are stored in the checkpoint's opaque `details`
 field, so a restart preserves the same task boundary and the same treatment of
-the tail. A checkpoint without the shape marker — every successful checkpoint,
-and every record written before the marker existed — is normalized to its latest
-user message only, so a restart cannot restore a sequence of
+the tail. A Default or legacy checkpoint without the shape marker is normalized
+to its latest user message only, so a restart cannot restore a sequence of
 executable-looking old requests. Dropping an assistant message also drops its
 tool calls, and the fallback drops the results of calls it did not keep, so no
 orphaned tool call or unmatched result can reach the provider. Assistant
@@ -629,10 +655,59 @@ an oversized request still cannot pass the guard. A fallback also records
 `summary_provider`, or `checkpoint_oversized` — a closed vocabulary rather than
 provider error text, which can carry endpoint details.
 
-**Two compaction families.** Both run the same lifecycle — budget
-re-estimation, host-core append, `compaction_end`, transcript row, warning:
+**Codex local summaries.** This mode references the local summary flow in
+`openai/codex` commit `51957a2da59d330260046b92d5bed01b5a42d7b1`. It uses the
+current session model, preserving original message roles and order through the
+provider adapter, includes the previous checkpoint summary exactly once, and
+appends a user message requesting a handoff summary. The request generates only
+summary text: tools are not executed and server continuation is disabled.
+Remote v2 compaction, background compaction and unsummarized token-budget
+resets are excluded.
 
-- `summary` (the default) requests a summary from the model;
+If the preflight estimate exceeds the request budget, or the provider rejects
+the summary input as too large, remove the oldest complete message/tool-exchange
+groups and retry. Each trim must reduce the input, preserve necessary system
+context and the handoff instruction, and avoid orphaned tool results. If no
+history can be removed safely, fail explicitly. Trimming is recorded in
+diagnostics and checkpoint metadata; a checkpoint does not claim the summary
+saw discarded input. Transient failures use the existing bounded retry policy.
+Authentication, quota, malformed requests, cancellation and empty or
+whitespace-only summaries terminate according to their error category.
+
+After successful generation, select recent user text from newest to oldest
+under a total `min(20_000, hardLimit / 2)` token cap, truncate the boundary text
+with the same CJK-aware estimator, then restore chronological order. In the
+model projection these users precede the handoff summary; post-checkpoint
+messages follow it. Necessary reasoning replay still uses the existing
+provider-valid sequence and signature rules; ordering never permits dropping
+required reasoning or mutating a signed trace.
+
+Persist `details.compactionMode = "codex"` and trimming metadata with the
+selected user texts in the existing checkpoint. Restore, restart and fork use
+the stored mode, not the current global preference, so a Codex tail is not
+narrowed to Default's one-user rule after a switch. A later summary request
+includes the prior summary once, including across mode changes and multiple
+checkpoint generations. Missing mode markers preserve legacy restoration.
+The optional settings KV and opaque `details` additions require no database
+column, schema migration or protocol-version bump.
+
+Codex is an explicit opt-in tradeoff: trimming may omit older details before
+summarization, and keeping several historical prompts without their completion
+replies can blur task boundaries. The handoff is authoritative about completed
+work and current state; the newest user prompt governs the next task. The full
+stored and visible transcript remains unchanged.
+
+If a required Codex summary, budget recheck or checkpoint persistence fails,
+report failure and stop that run before its dependent normal provider request.
+Do not install a fresh retained-tail recovery checkpoint or silently continue
+with the old context. Keep the original checkpoint and history available for
+retry or a later run after switching to Default. Cancellation is not success;
+neither failure nor cancellation may publish a successful compaction mark.
+
+**Internal compaction families.** These remain separate from the user mode and
+share budget re-estimation, host-core append, `compaction_end`, row and warning:
+
+- `summary` (the default family) requests a summary using the selected mode;
 - `fresh_window` requests nothing and installs a checkpoint with an empty
   retained tail and a fixed marker text saying the history was reset without
   being summarized.
@@ -640,7 +715,7 @@ re-estimation, host-core append, `compaction_end`, transcript row, warning:
 The family is resolved from a construction option, then
 `PI_DESKTOP_COMPACTION_STRATEGY`. It is not a setting, is absent from
 `AppSettings` and i18n, and exists so the no-summary mechanism is implemented
-and testable.
+and testable. It is not the `contextCompactionMode` enum.
 
 **Model-facing surface.** `new_context` takes no parameters and starts a new
 context window at the next turn boundary; it never clears or resets environment
@@ -732,9 +807,10 @@ charged against the output budget.
 The incoming user prompt participates in budgeting before the first provider
 request. The automatic summary request retries transient provider failures
 under a bounded pi-ai retry policy (3 retries, 2s/4s/8s backoff, cancelled by
-Stop); deterministic failures such as quota or auth return at once. The
-preflight guard sizes the prompt pi actually serializes — tool results already
-capped — rather than the raw messages, with the CJK correction the output-cap
+Stop); deterministic failures such as quota or auth return at once.
+In Default mode the preflight guard sizes the prompt pi actually serializes —
+tool results already capped — rather than the raw messages, with the CJK
+correction the output-cap
 estimator carries (Han, kana, and Hangul run ~1 token per character, not the
 1/3.5 the chars-per-token baseline bills), and when that prompt still exceeds the
 window it tries exactly one reduced input (tool results cut to a short prefix,
@@ -745,7 +821,7 @@ range's file list appended on the last one, and the checkpoint reports the summe
 usage of the requests that produced it. A budget therefore decides how many
 requests a summary takes, not whether the model is asked at all (ADR 0302); only
 an empty range, or one past that request bound, still gives up on the summary
-(ADR 0282). If normal compaction still fails during an automatic threshold or
+(ADR 0282). If Default compaction still fails during an automatic threshold or
 overflow recovery, the runtime persists a short recovery checkpoint with the
 previous summary (when available) and the bounded recent window described above.
 The complete transcript remains durable and visible, while the next model
@@ -773,7 +849,8 @@ reported as a generic `PROVIDER_ERROR`. Bedrock's
 Automatic protection is always enabled and is not user-configurable. The
 runtime still accepts a construction-time override that disables it, used by
 tests; persisted `contextCompaction` settings are ignored so a session cannot
-be left with the guard off and no way to restore it. Manual `/compact` remains
+be left with the guard off and no way to restore it. The mode setting selects
+the algorithm only. Manual `/compact` remains
 available while the session is idle. Checkpoint generation is abortable and
 counts as running state until durable persistence completes.
 
@@ -784,7 +861,7 @@ own collector, which recognizes the lowercase spellings `read` / `write` /
 preparation (`withPiFileOpToolNames`): nothing stored changes, and every other
 tool name is left spelled the way we register it. Without that conversion a
 checkpoint's `readFiles` / `modifiedFiles` and the `<read-files>` section of a
-summary were always empty (D618). Codex-shaped compaction folds pi's retained
+summary were always empty (D618). Default compaction folds pi's retained
 tail into that same summary, and the runtime records file operations from the
 folded tail as well, so a file touched only inside the recent-token window
 still appears in the checkpoint lists and summary tags. The stored tool call keeps
@@ -1364,12 +1441,15 @@ headroom and a per-definition `maxTokens` cap participates as the output
 budget. At a delegate turn boundary the run re-estimates its own context and
 starts compaction at `floor(hardLimit * 0.9)`, before the next provider
 request. A compaction result must still fit below `hardLimit`; that remains
-the non-negotiable provider-request guard. The retention mode follows the
-same lifecycle rule as the session, and there is no pre-computation.
+the non-negotiable provider-request guard. The delegate inherits the parent's
+launch-time `contextCompactionMode`; settings saved during that run do not
+change either snapshot. It uses the chosen algorithm against its own resolved
+model and budget, including Codex's request shape, trimming and user retention.
+There is no pre-computation.
 
-When a summary cannot be generated or installed below the hard limit, the run
-degrades: it keeps the original task brief plus the most recent message(s),
-discards the rest of its history, continues, and records that it was degraded,
+In Default mode, when a summary cannot be generated or installed below the hard
+limit, the run degrades: it keeps the original task brief plus the most recent
+message(s), discards the rest of its history, continues, and records that it was degraded,
 so the report and lifecycle details say the delegate lost history rather than
 presenting a complete answer. Empty or whitespace-only extracted summary text
 (including a thinking-only or output-limited reply with no text blocks) counts
@@ -1377,6 +1457,12 @@ as "cannot be generated" — it must not install an empty successful checkpoint.
 `SUBAGENT_CONTEXT_OVERFLOW` (not retriable) naming what the parent can change —
 narrow the task, delegate to a model with a larger window, read less at once —
 instead of forwarding the provider's overflow text.
+
+In Codex mode, the same failure stops the delegate's required continuation;
+it does not replace the context with a fresh degraded tail. Cancellation and
+empty summaries cannot become successful checkpoints. Existing ordered model
+fallback remains within its established eligibility and permission boundaries;
+the mode does not authorize an additional recovery or provider request.
 
 An ordered alternative (**Ordered model fallback**, above) is re-evaluated
 against its own window before it is attempted: an alternative whose budget

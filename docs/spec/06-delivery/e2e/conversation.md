@@ -3761,7 +3761,7 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 
 ## E2E-164: Context compaction preserves the active task boundary
 
-- **Preconditions**: A provider fixture can complete multiple sequential tasks,
+- **Preconditions**: Default compaction mode. A provider fixture can complete multiple sequential tasks,
   trigger inline automatic compaction at 90% of `hardLimit` (before the hard
   boundary), exercise an active-turn checkpoint during a tool loop, and restart
   a session. The desktop transcript runner also replays a deterministic local
@@ -3811,6 +3811,85 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
 - **Status**: Unit-covered (`packages/agent-runtime/src/context-budget.test.ts`,
   `runtime.test.ts`, `subagent-context.test.ts`); isolated overflow recovery
   fixture passed through `pnpm test:e2e:transcript`; broader provider/UI journey Draft
+
+## E2E-CONTEXT-compaction-modes: Select, compact, restore and switch modes
+
+- **Preconditions**: An isolated Host and production sidecar, a localhost model
+  fixture that captures requests and can force overflow, empty summaries,
+  provider errors and cancellation, and an isolated Desktop settings fixture.
+  No real provider credentials or running user Desktop are used. Include a
+  legacy checkpoint, several completed tasks, an active tool exchange, a small
+  model window and CJK-heavy user text.
+- **Steps**:
+  1. Open Settings → Behavior → Execution. With the field absent, confirm
+     Default (existing). Find Context compaction mode through Settings search,
+     select Codex by keyboard, close and reopen Settings, and confirm the saved
+     choice. Verify the opt-in retention/failure description and save-error path.
+  2. Start existing and new sessions through the public Desktop and headless
+     launch paths. Trigger Codex compaction before a new prompt and between a
+     tool result and continuation; also exercise manual `/compact`,
+     `new_context`, approved execution and provider-overflow recovery.
+  3. Capture the summary request and checkpoint. Force preflight oversizing and
+     a provider context rejection separately, then let a trimmed request
+     succeed. Repeat with multiple user texts, a 20,000-token retention boundary,
+     the small-window cap and CJK text. Continue after the tool exchange.
+  4. Save Default while a Codex parent and child are running. Confirm they keep
+     Codex; after settlement, the next run uses Default, including an idle
+     runtime reused from the previous run. Restart and fork a session containing
+     a Codex checkpoint, then compact again under each mode across multiple
+     generations.
+  5. Force authentication failure, exhausted transient retries, an empty
+     summary, an untrimmable oversized input and a checkpoint save failure.
+     Cancel another summary with Stop. Repeat required Codex failures below
+     the hard limit and at it. Retry or switch to Default on a later run.
+  6. Round-trip the preference through settings and application config sync;
+     modify an unrelated setting; read absent/invalid legacy values and attempt
+     explicit invalid writes/imports. Check that native Pi sessions retain the
+     upstream mechanism and the internal `summary` / `fresh_window` override
+     remains separate.
+- **Expected**: The owning Host's next-run choice reaches both launch paths and
+  children, while in-flight choices stay pinned. Default retains its existing
+  algorithm, active-task retention, automatic recovery and manual fail-fast
+  behavior (E2E-164). Missing/invalid persisted reads resolve to Default;
+  explicit invalid writes/imports fail without replacing a valid preference.
+  Codex uses the current model, original roles/order, the prior checkpoint
+  summary once and an appended handoff user request, with no tool execution or
+  server continuation. Trimming removes oldest complete exchanges, preserves
+  call/result validity and records trimming metadata. Recent user text fits
+  `min(20_000, hardLimit / 2)` using CJK-aware estimates and appears in
+  chronological order before the handoff, with newer messages after it.
+  Necessary reasoning and valid signatures survive provider projection.
+  The handoff records completed work/current state and the newest prompt
+  governs the next task; settings explains possible loss and task-boundary
+  ambiguity. `details.compactionMode = "codex"` controls restore after a global
+  switch, and previous summaries do not duplicate. Required Codex failure
+  reports failure and stops its dependent request without a fresh recovery
+  checkpoint; the original checkpoint and full transcript remain intact.
+  Cancellation never reports success. Both modes retain the calibrated 90%
+  trigger, headroom/hard guard, hooks, usage, checkpoint durability and existing
+  transcript rows/warnings. Delegate compaction remains in-memory only.
+- **Automation**: `scripts/e2e-context-compaction-modes.mjs` runs the real Rust
+  Host, headless launch resolver, event persistence and production sidecar with
+  localhost requests. It covers selection, manual compaction, unchanged full
+  transcript, tool continuation, pinned in-run settings, restart, multiple
+  generations and switching to Default. `context-compaction-settings-user-path.test.mjs`
+  covers the isolated Electron selector, reopening and keyboard navigation;
+  `settings-roundtrip.test.mjs` checks translations and search indexing.
+  `codex-compaction.test.ts`, `compaction-modes.test.ts`,
+  `subagent-context-modes.test.ts` and `subagent-compaction-modes.test.ts`
+  cover sizing, trimming, provider validity, child inheritance, errors, Stop,
+  persistence failure and reasoning. Host settings/config-sync tests and
+  `launch-resolver.test.ts` cover the remaining configuration contracts.
+- **Specs linked**: [Runtime §5.1 and delegates](../../03-runtime/02-agent-runtime.md),
+  [Settings IA](../../04-ux/06-settings-ia.md),
+  [Config sync](../../03-runtime/22-config-sync.md),
+  [Selectable context compaction](../../../adr/selectable-context-compaction.md).
+- **Acceptance**: C (conversation), F (persistence), Quality.
+- **Milestone**: Post-baseline.
+- **Status**: Host/sidecar localhost journey and isolated Electron component
+  journey passed on 2026-12-01; algorithm, runtime and configuration regression
+  suites passed. A full running Desktop journey and live-provider tests were
+  not run.
 
 ## E2E-177: Switching a long running session keeps the newest prompt in view
 

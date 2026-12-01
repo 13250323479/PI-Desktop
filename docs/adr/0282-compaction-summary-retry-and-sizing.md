@@ -8,6 +8,10 @@
 - Related: issue #543 · PR #554 (superseded) ·
   [03-runtime/02-agent-runtime](../spec/03-runtime/02-agent-runtime.md) ·
   E2E-084
+- Scope amendment: [Selectable context compaction](selectable-context-compaction.md)
+  keeps serialized-input reduction and retained-tail recovery in Default.
+  Codex shares bounded transient retries but trims oldest complete exchanges
+  when oversized and stops on summary failure without a new fallback checkpoint.
 
 ## Context
 

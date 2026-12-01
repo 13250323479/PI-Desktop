@@ -153,6 +153,17 @@ test("session launch resolves Jev credentials only for opted-in Agent mode", asy
     const codemodePlan = await launch("plan", false, { codemodeEnabled: true });
     assert.equal("codemodeEnabled" in codemodePlan.sidecarParams, false);
 
+    // Compaction follows the owning Host snapshot and changes on the next launch.
+    assert.equal(defaultOff.sidecarParams.contextCompactionMode, "default");
+    const compactionSettings = { contextCompactionMode: "codex" };
+    const codexLaunch = await launch("agent", false, compactionSettings);
+    assert.equal(codexLaunch.sidecarParams.contextCompactionMode, "codex");
+    compactionSettings.contextCompactionMode = "default";
+    assert.equal((await launch("agent", false, compactionSettings)).sidecarParams.contextCompactionMode, "default");
+    assert.equal(codexLaunch.sidecarParams.contextCompactionMode, "codex");
+    assert.equal((await launch("plan", false, { contextCompactionMode: "codex" })).sidecarParams.contextCompactionMode, "codex");
+    assert.equal((await launch("agent", false, { contextCompactionMode: "future" })).sidecarParams.contextCompactionMode, "default");
+
     failJevSecretRead = true;
     const unavailable = await launch("agent", true);
     assert.equal("jevApiKey" in unavailable.sidecarParams, false);

@@ -44,9 +44,11 @@ import {
   addUsage,
   cumulativeDelta,
   isCertificateVerificationError,
+  resolveContextCompactionMode,
   subagentCanMutate,
   subagentToolsLabel,
   type AgentEventEnvelope,
+  type ContextCompactionMode,
   type MessageUsage,
   type SubagentDefinition,
   type SubagentRunStatus as SharedSubagentRunStatus,
@@ -68,12 +70,10 @@ import { subagentModelBinding, type SubagentProviderRetryState } from "./subagen
 import { contextBudgetFor } from "./context-budget.js";
 import { convertToLlm } from "./pi-runtime-messages.js";
 import {
-  delegateRetentionMode,
-  delegateSummaryModels,
-  prepareDelegateTurnContext,
   subagentContextOverflowError,
   type DelegateTurnUpdate,
 } from "./subagent-context.js";
+import { prepareSubagentContext } from "./subagent-context-preparation.js";
 import {
   dedupeToolCallMessages,
   createToolCallIdentity,
@@ -164,6 +164,8 @@ export type SubagentRunOptions = {
   provider: RuntimeProviderConfig;
   /** Inherited session policy for retrying transient provider failures. */
   infiniteProviderRetry?: boolean;
+  /** Parent run's snapshot of the selected context compaction policy. */
+  contextCompactionMode?: ContextCompactionMode;
   thinkingLevel: SubagentThinkingLevel;
   /** User-owned definition pins only, in configured order. Missing bindings fail visibly. */
   fallbackModels?: Array<{ key: string; provider?: RuntimeProviderConfig; thinkingLevel?: SubagentThinkingLevel }>;
@@ -289,6 +291,8 @@ export class SubagentRun {
   /** Set when the turn-boundary guard throws because even the degraded
    * context does not fit; the synthetic stream error keeps this code. */
   private pendingContextOverflow?: { code: "SUBAGENT_CONTEXT_OVERFLOW"; message: string };
+  /** A failed Codex checkpoint is terminal, including below the hard limit. */
+  private contextCompactionFailure?: ReturnType<typeof classifyAgentError>;
   private pendingProviderRetry?: ReturnType<typeof classifyAgentError>;
   private providerRetryInProgress = false;
   private providerTransientRetryAttempt = 0;
@@ -306,7 +310,7 @@ export class SubagentRun {
   private acceptingInstructions = true;
 
   constructor(opts: SubagentRunOptions) {
-    this.opts = opts;
+    this.opts = { ...opts, contextCompactionMode: resolveContextCompactionMode(opts.contextCompactionMode) };
     const initialMessages = recoverMalformedToolCalls(opts.initialMessages ?? []);
     this.uniqueToolCalls = createToolCallIdentity(initialMessages);
     this.provider = opts.provider;
@@ -387,38 +391,7 @@ export class SubagentRun {
     signal?.addEventListener("abort", onAbort, { once: true });
     let caughtError: ReturnType<typeof classifyAgentError> | undefined;
     try {
-      const initialTaskMessage: AgentMessage = {
-        role: "user",
-        content: this.opts.task,
-        timestamp: Date.now(),
-      };
-      const agentState = this.agent.state;
-      const preflightModel = agentState?.model ?? this.modelBinding().model;
-      const preflightMessages = (agentState?.messages ?? []).filter(
-        (message) => message.role !== "system",
-      );
-      const preflightSystemPrompt =
-        agentState?.systemPrompt ?? this.opts.systemPrompt;
-      const preflightTools = agentState?.tools ?? this.opts.tools;
-      const initialContext = await prepareDelegateTurnContext({
-        messages: preflightMessages,
-        additionalMessages: [initialTaskMessage],
-        model: preflightModel,
-        taskBrief: this.opts.task,
-        retentionMode: "active_turn",
-        summaryModels: () =>
-          delegateSummaryModels(
-            this.provider,
-            preflightModel,
-            this.opts.sessionId,
-            usage => this.recordUsage(usage),
-          ),
-        systemPrompt: preflightSystemPrompt,
-        tools: preflightTools,
-        retainTaskBriefOnDegradation: false,
-        thinkingLevel: agentState?.thinkingLevel ?? this.thinkingLevel,
-        signal: this.runSignal(),
-      });
+      const initialContext = await this.prepareContext();
       if (this.runSignal().aborted) {
         return this.result("aborted", "The delegated task was aborted.");
       }
@@ -434,7 +407,7 @@ export class SubagentRun {
       }
       await this.agent.prompt(this.opts.task);
       await this.agent.waitForIdle();
-      while (!signal?.aborted) {
+      while (!signal?.aborted && !this.contextCompactionFailure) {
         if (this.pendingProviderRetry) {
           await this.retryPendingProviderFailure();
         } else if (this.streamError && this.useNextModel()) {
@@ -545,6 +518,19 @@ export class SubagentRun {
     }
   }
 
+  private prepareContext(turn?: PrepareNextTurnContext, signal?: AbortSignal) {
+    return prepareSubagentContext({
+      ...this.opts,
+      state: this.agent.state,
+      fallbackModel: () => this.modelBinding().model,
+      provider: this.provider,
+      thinkingLevel: this.thinkingLevel,
+      onUsage: usage => this.recordUsage(usage),
+      signal: signal ?? this.runSignal(),
+      turn,
+    });
+  }
+
   /**
    * Shape the delegate's next in-run turn, mirroring the session's
    * `prepareNextTurn` (ADR 0299, decisions 2-4). A compaction rewrites only
@@ -554,22 +540,11 @@ export class SubagentRun {
     turn: PrepareNextTurnContext,
     signal?: AbortSignal,
   ): Promise<AgentLoopTurnUpdate | undefined> {
-    const outcome = await prepareDelegateTurnContext({
-      messages: this.agent.state.messages,
-      systemPrompt: this.agent.state.systemPrompt,
-      tools: this.agent.state.tools,
-      model: this.agent.state.model,
-      taskBrief: this.opts.task,
-      retentionMode: delegateRetentionMode(turn),
-      summaryModels: () =>
-        delegateSummaryModels(
-          this.provider,
-          this.agent.state.model,
-          this.opts.sessionId,
-          usage => this.recordUsage(usage),
-        ),
-      thinkingLevel: this.agent.state.thinkingLevel,
-      signal: signal ?? this.runSignal(),
+    const outcome = await this.prepareContext(turn, signal).catch((error: unknown) => {
+      if (this.opts.contextCompactionMode === "codex") {
+        this.contextCompactionFailure = classifyAgentError(error);
+      }
+      throw error;
     });
     if (outcome.kind === "unchanged") return undefined;
     if (outcome.kind === "overflow") {
@@ -602,7 +577,7 @@ export class SubagentRun {
   private useNextModel(): boolean {
     // An aborted turn never continues, whether the signal flipped yet or the
     // cancel was only visible on the settled message.
-    if (this.runSignal().aborted || this.turnAborted || !this.streamError || this.streamError.code === "TURN_ABORTED") return false;
+    if (this.runSignal().aborted || this.turnAborted || this.contextCompactionFailure || !this.streamError || this.streamError.code === "TURN_ABORTED") return false;
     if (!this.opts.fallbackModels?.length) return false;
     const failed = this.agent.state.messages.at(-1);
     // Only a provider's terminal assistant error permits fallback. Host/tool
@@ -955,19 +930,18 @@ export class SubagentRun {
         // nor produces an error row; other local errors stay terminal below.
         const localError = readLocalRequestErrorDetails(message);
         const aborted =
-          stopReason === "aborted" || localError?.causeName === "AbortError";
+          stopReason === "aborted" || localError?.causeName === "AbortError" || this.contextCompactionFailure?.code === "TURN_ABORTED";
         if (aborted) this.turnAborted = true;
         const failed = !aborted && stopReason === "error";
         let classifiedError: ReturnType<typeof classifyAgentError> | undefined;
         let retryAttempt: number | undefined;
         if (failed) {
-          const overflow = this.pendingContextOverflow;
+          const contextError = this.pendingContextOverflow ?? this.contextCompactionFailure;
           this.pendingContextOverflow = undefined;
-          if (overflow) {
-            // The boundary guard threw after degradation still did not fit.
-            // The synthetic failure message carries the thrown text; keep the
-            // actionable code instead of classifying it as a provider error.
-            this.streamError = overflow;
+          if (contextError) {
+            // Boundary failures are local context failures. Keep their code
+            // instead of granting them the provider retry/fallback path.
+            this.streamError = contextError;
           } else {
             classifiedError = withProviderFetchFailure(
               classifyProviderError(message, this.retryState.status),

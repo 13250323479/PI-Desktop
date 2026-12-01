@@ -19,6 +19,7 @@ export const trEntries: ChangelogEntry[] = [
       "Eklentiler sol kenar çubuğuna orta alanda sayfa olarak açılan girişler ekleyebilir ve görünümleri genel, proje veya sohbet düzeyinde tanımlayabilir; aynı projedeki sohbetler arasında geçerken proje görünümleri yerinde kalır.",
       "Eski MCP sunucuları geçici HTTP+SSE hatalarından sonra yeniden bağlanır ve kullanılamaz durumda kalmaz.",
       "Sınırlı yürütme ve model yardımcıları sunan yalıtılmış Codemode betiklerini isteğe bağlı olarak etkinleştirin; varsayılan olarak kapalıdır.",
+      "Ayarlar → Davranış → Yürütme altında Varsayılan (mevcut) veya Codex bağlam sıkıştırmasını seçin; seçim sonraki çalıştırmada uygulanır. Codex son kullanıcı metinlerini bir devir özetiyle korur ve özetleme başarısız olursa durur; eski ayrıntılar kaybolabilir veya görev sınırları belirsizleşebilir.",
       "Özel Anthropic uyumlu modellerde imzasız düşünme bloklarının yeniden oynatılmasını etkinleştirin; etkin değilken mevcut sağlayıcı davranışı değişmez.",
       "Mistral uyumlu Chat Completions isteklerine desteklenmeyen OpenAI store alanı artık eklenmez.",
       "Son Kullanılanlar'daki proje etiketleri uzun başlıkların yanında yerini korur; yüksek yakınlaştırmada da projelere erişilebilir.",

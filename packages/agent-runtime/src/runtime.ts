@@ -106,6 +106,7 @@ import type {
   ContextCompactionReason,
   ContextCompactionRecord,
   ContextCompactionSettings,
+  ContextCompactionMode,
   MessageUsage,
   Mode,
   ModeDefinition,
@@ -128,6 +129,7 @@ import {
   addUsage,
   checkpointGeneration,
   contextCompactionMark,
+  resolveContextCompactionMode,
   cumulativeDelta,
   DEFAULT_SUBAGENT_PERMISSION,
   askToolOptionLabel,
@@ -306,20 +308,21 @@ import { withFastModeOptions } from "./fast-mode.js";
 import { withSessionAffinityOptions } from "./session-affinity.js";
 import { withCompactionRequestHeaders } from "./compaction-request.js";
 import type { CompactionRequestShape } from "./compaction-diagnostics.js";
+import { generateCodexCompaction } from "./codex-compaction.js";
+import { retainedTailForContext } from "./checkpoint-tail.js";
 import {
-  addSummaryUsage,
-  compactionSummaryInputLimit,
   compactionSummaryOutputBudget,
-  compactionSummaryReserveTokens,
   COMPACTION_SUMMARY_RETRY_POLICY,
-  estimateSummaryPromptTokens,
-  planSummaryChunks,
-  reduceSummaryInput,
 } from "./compaction-summary-input.js";
+import {
+  fitSummaryInputToBudget,
+  planChunkedSummary,
+  runChunkedCompaction,
+  summaryInputExceedsBudget,
+} from "./compaction-summary-runner.js";
 import {
   CHECKPOINT_TRUNCATION_MARKER,
   COMPACTION_RETAINED_TAIL_SHAPE,
-  replayRetainedTail,
   selectRecentTail,
 } from "./compaction-tail.js";
 import {
@@ -842,14 +845,6 @@ function stripCompactionFallbackNotice(
   return carried;
 }
 
-/**
- * File operations for a summary chunk that must not re-append the checkpoint's
- * file lists: the last chunk carries the real ones, so a chained summary names
- * each file once.
- */
-function emptyFileOps(): CompactionPreparation["fileOps"] {
-  return { read: new Set(), written: new Set(), edited: new Set() };
-}
 /** Path-scoped rules are best-effort and must not stall a file tool turn. */
 export const PATH_INSTRUCTION_RESOLUTION_TIMEOUT_MS = 2_000;
 const PATH_SCOPED_INSTRUCTION_TOOLS = new Set([
@@ -1171,6 +1166,7 @@ export type AgentRuntimeOptions = {
   /** Latest host-owned checkpoint used only to rebuild model context. */
   compaction?: ContextCompactionRecord;
   compactionSettings?: ContextCompactionSettings;
+  contextCompactionMode?: ContextCompactionMode;
   /**
    * Which compaction family to use. Tests set it explicitly; production reads
    * `PI_DESKTOP_COMPACTION_STRATEGY` and otherwise summarizes.
@@ -1353,46 +1349,6 @@ type CheckpointBuildFailure = {
 
 type CheckpointBuild = CheckpointBuildSuccess | CheckpointBuildFailure;
 
-function compactionRetentionMode(details: unknown): CompactionRetentionMode {
-  // Checkpoints written before the task-boundary fix did not record whether
-  // their retained users belonged to an in-progress turn. Treat those
-  // records as active, but still reduce them to one latest user message so a
-  // restart cannot restore a sequence of executable-looking old requests.
-  return isRecord(details) && details.retainedTailMode === "completed_turn"
-    ? "completed_turn"
-    : "active_turn";
-}
-
-/**
- * The messages a stored checkpoint replays as real context after its summary.
- *
- * A checkpoint that recorded {@link COMPACTION_RETAINED_TAIL_SHAPE} keeps the
- * whole window it stored: it is a failed compaction's only record of the range
- * behind it, so narrowing the tail back to one user message would reinstate
- * exactly the amnesia the window fixes (#827). Records written before that
- * marker existed — and every successful checkpoint — keep the older
- * normalization: at most the latest user message, and none at all once the turn
- * is complete, so a restart cannot restore a sequence of executable-looking old
- * requests.
- */
-function retainedTailForContext(
-  value: unknown,
-  details?: unknown,
-): AgentMessage[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  if (
-    isRecord(details) &&
-    details.retainedTailShape === COMPACTION_RETAINED_TAIL_SHAPE
-  ) {
-    return replayRetainedTail(value) ?? [];
-  }
-  const messages = value
-    .filter(isRecord)
-    .filter((message) => message.role === "user") as unknown as AgentMessage[];
-  if (compactionRetentionMode(details) === "completed_turn") return [];
-  const latestUser = messages.at(-1);
-  return latestUser ? [latestUser] : [];
-}
 
 function safeJson(value: unknown): string {
   try {
@@ -2120,6 +2076,7 @@ export class DesktopAgentRuntime {
   private composedSections: Record<string, string> = {};
   private activeCompaction?: ContextCompactionRecord;
   private compactionEnabled: boolean;
+  private contextCompactionMode: ContextCompactionMode;
   private readonly compactionStrategy: CompactionStrategy;
   private pendingUserMessageId?: string;
   private acceptingSteering = false;
@@ -2215,6 +2172,7 @@ export class DesktopAgentRuntime {
     this.projectMemory = opts.projectMemory?.trim() || undefined;
     this.compactionEnabled = compactionEnabled(opts.compactionSettings);
     this.compactionStrategy = resolveCompactionStrategy(opts.compactionStrategy);
+    this.contextCompactionMode = resolveContextCompactionMode(opts.contextCompactionMode);
 
     this.rebuildToolCatalog();
     const model = buildProviderModel(this.provider);
@@ -5606,6 +5564,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
             writeScope,
             provider,
             infiniteProviderRetry: this.infiniteProviderRetry,
+            contextCompactionMode: this.contextCompactionMode,
             thinkingLevel,
             fallbackModels: fallbacks.slice(lastFallback + 1).map((pin) => ({
               key: subagentModelKey(pin),
@@ -7529,6 +7488,19 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     this.setAgentTools(this.activeTools());
   }
 
+  setContextCompactionMode(mode?: ContextCompactionMode): void {
+    if (this.agent.state.isStreaming || this.compactionInProgress) {
+      throw Object.assign(new Error("session already has an active turn"), { errorCode: "AGENT_BUSY" });
+    }
+    const next = resolveContextCompactionMode(mode);
+    if (next !== this.contextCompactionMode) this.invalidateCacheWarming();
+    this.contextCompactionMode = next;
+  }
+
+  private get usesCodexCompaction(): boolean {
+    return this.contextCompactionMode === "codex" && this.compactionStrategy === "summary";
+  }
+
   private contextBudget(messages: AgentMessage[]): ContextBudget {
     const budget = contextBudgetFor(this.model, messages);
     // Calibration learns from message usage; the output-cap estimator adds the
@@ -7808,7 +7780,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       retentionMode,
     );
     if (!compacted) {
-      if (!hardLimitReached) return { context };
+      if (!hardLimitReached && !this.usesCodexCompaction) return { context };
       // A user Stop that lands during the checkpoint aborts the compaction;
       // pi's loop is already aborting, so surface it as the abort it is.
       if (this.compactionAborted) {
@@ -8221,81 +8193,25 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     );
   }
 
-  /**
-   * Tokens one summary prompt may carry for this model window. The preflight
-   * guard and the chunk planner have to agree on it, so it is computed once here
-   * from the shared formula.
-   */
-  private summaryInputLimit(budget: {
-    hardLimit: number;
-    requestHeadroom: number;
-  }): number {
-    return compactionSummaryInputLimit({
-      hardLimit: budget.hardLimit,
-      requestHeadroom: budget.requestHeadroom,
-      modelMaxTokens: this.model.maxTokens,
-    });
-  }
-
   private compactionSummaryWouldExceedBudget(
     preparation: ShapedPreparation,
     budget: { hardLimit: number; requestHeadroom: number },
   ): boolean {
-    // The summary covers the whole boundary range, so its input is the context
-    // that tripped the hard limit. This sizes the prompt the way pi serializes
-    // it — tool results already capped — rather than the raw messages, which
-    // overstated tool-heavy sessions by several times and skipped summaries that
-    // would have fit (#543). A prompt this large is now summarized in chunks
-    // rather than skipped (#827); only the planner can still send the turn to
-    // retained-tail recovery.
-    return (
-      estimateSummaryPromptTokens(preparation) >= this.summaryInputLimit(budget)
-    );
+    return summaryInputExceedsBudget(preparation, this.model, budget);
   }
 
-  /**
-   * Fit the summary input under the provider budget. The full input is tried
-   * first; when it is too large, one reduced pass (tool results cut to a short
-   * prefix, thinking dropped) is tried before giving up. The reduced input still
-   * covers every message the checkpoint files behind its boundary, so nothing is
-   * silently dropped from the summary's scope (ADR 0282).
-   */
   private fitSummaryInputToBudget(
     preparation: ShapedPreparation,
     budget: { hardLimit: number; requestHeadroom: number },
   ): ShapedPreparation | undefined {
-    if (!this.compactionSummaryWouldExceedBudget(preparation, budget)) {
-      return preparation;
-    }
-    const reduced = reduceSummaryInput(preparation);
-    if (!reduced || this.compactionSummaryWouldExceedBudget(reduced, budget)) {
-      return undefined;
-    }
-    return reduced;
+    return fitSummaryInputToBudget(preparation, this.model, budget);
   }
 
-  /**
-   * Plan the summary requests for a range no single prompt can carry: the
-   * reduced input when one exists, split into contiguous chunks that each fit.
-   * Returns undefined when the range cannot be planned, which is the only budget
-   * failure that still routes a turn to retained-tail recovery (#827).
-   */
   private planSummaryRequests(
     preparation: ShapedPreparation,
     budget: { hardLimit: number; requestHeadroom: number },
   ): AgentMessage[][] | undefined {
-    const reduced = reduceSummaryInput(preparation) ?? preparation;
-    const reserveTokens = compactionSummaryReserveTokens({
-      previousSummary: preparation.previousSummary,
-      outputBudget: compactionSummaryOutputBudget({
-        requestHeadroom: budget.requestHeadroom,
-        modelMaxTokens: this.model.maxTokens,
-      }),
-    });
-    return planSummaryChunks(reduced, {
-      summaryInputLimit: this.summaryInputLimit(budget),
-      reserveTokens,
-    });
+    return planChunkedSummary(preparation, this.model, budget);
   }
 
   private async persistCheckpoint(
@@ -8408,7 +8324,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     retentionMode: CompactionRetentionMode,
     failureReason: CompactionFailureReason = "summary_provider",
   ): Promise<boolean> {
-    if (reason === "manual") {
+    if (reason === "manual" || this.usesCodexCompaction) {
       this.emitCompactionFailure(
         reason,
         preparation?.tokensBefore,
@@ -8501,7 +8417,17 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       },
     );
     try {
-      const result = await compact(
+      const result = this.usesCodexCompaction ? await generateCodexCompaction({
+        messages: this.liveSessionContext().messages,
+        systemPrompt: this.agent.state.systemPrompt,
+        model: this.model, models,
+        budget: this.contextBudget(this.liveSessionContext().messages),
+        tokensBefore: preparation.tokensBefore,
+        thinkingLevel: agentThinkingLevel(this.thinkingLevel), signal,
+        onInputTrimmed: (omittedMessages) => this.emitCompactionDiagnostic("compaction_shape", requestId, {
+          compactionMode: "codex", inputTrimmed: true, omittedMessages,
+        }),
+      }) : await compact(
         preparation,
         // The summary is a provider request like any other turn. The desktop
         // compaction adapter calls `completeSimple` directly instead of
@@ -8532,51 +8458,12 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     }
   }
 
-  /**
-   * Summarize a range whose prompt does not fit the provider window, however far
-   * it was reduced. Each chunk is one pi summary request — same prompt, retry
-   * policy, and headers as the single-pass path — and each carries the summary of
-   * the chunk before it, so the chain converges on one summary covering every
-   * message the checkpoint files behind its boundary. Only the last chunk is given
-   * the range's file operations, so the file list is appended to the summary
-   * exactly once.
-   */
   private async generateChunkedCompaction(
     preparation: ShapedPreparation,
     chunks: AgentMessage[][],
     signal: AbortSignal,
   ): Promise<Awaited<ReturnType<typeof compact>>> {
-    let summary = preparation.previousSummary;
-    let usage: Usage | undefined;
-    let details: unknown;
-    for (const [index, messages] of chunks.entries()) {
-      const last = index === chunks.length - 1;
-      const step = await this.generateCompaction(
-        {
-          ...preparation,
-          messagesToSummarize: messages,
-          turnPrefixMessages: [],
-          isSplitTurn: false,
-          previousSummary: summary,
-          fileOps: last ? preparation.fileOps : emptyFileOps(),
-        },
-        signal,
-      );
-      if (!step.ok) return step;
-      summary = step.value.summary;
-      usage = addSummaryUsage(usage, step.value.usage);
-      if (last) details = step.value.details;
-    }
-    return {
-      ok: true,
-      value: {
-        summary: summary ?? "",
-        tokensBefore: preparation.tokensBefore,
-        usage,
-        retainedTail: preparation.retainedTail,
-        details: toJsonValue(details),
-      },
-    };
+    return runChunkedCompaction(preparation, chunks, (input) => this.generateCompaction(input, signal));
   }
 
   /**
@@ -8631,7 +8518,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       return this.buildRolloverCheckpoint(entries, budget, preparation.value);
     }
 
-    const summaryInput = this.fitSummaryInputToBudget(preparation.value, budget);
+    const summaryInput = this.usesCodexCompaction
+      ? preparation.value : this.fitSummaryInputToBudget(preparation.value, budget);
     // No single prompt fits. The range is summarized in chunks instead of giving
     // up on the model: only a range that cannot be planned at all — empty, or
     // needing more requests than the planner allows — still falls back (#827).
@@ -8726,7 +8614,8 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
       budget,
       preparation: preparation.value,
       checkpoint: this.createCheckpoint(
-        preparation.value,
+        this.usesCodexCompaction
+          ? { ...preparation.value, retainedTail: result.value.retainedTail } : preparation.value,
         throughMessageId,
         result.value.summary,
         result.value.usage,
@@ -8799,7 +8688,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
     retentionMode: CompactionRetentionMode,
   ): Promise<boolean> {
     const mustFitSafeBudget =
-      reason === "overflow" || build.budget.tokens >= build.budget.hardLimit;
+      this.usesCodexCompaction || reason === "overflow" || build.budget.tokens >= build.budget.hardLimit;
     const persisted = await this.persistCheckpoint(
       build.checkpoint,
       reason,
@@ -9762,7 +9651,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           this.finalizeCurrentAssistant("aborted");
           return { turnId: this.turnId };
         }
-        if (this.automaticCompactionWouldExceedHardLimit()) {
+        if (this.usesCodexCompaction || this.automaticCompactionWouldExceedHardLimit()) {
           this.failCurrentPreflight({
             code: "CONTEXT_COMPACTION_FAILED",
             message:
@@ -9966,7 +9855,7 @@ Do not invent objections or turn speculative risks into blockers. Stop when the 
           }
           // A soft-trigger summary failure is recoverable while the hard
           // provider budget still has room; retain the hard guard below.
-          if (this.automaticCompactionWouldExceedHardLimit(incomingMessages)) {
+          if (this.usesCodexCompaction || this.automaticCompactionWouldExceedHardLimit(incomingMessages)) {
             this.failBeforeProviderRequest(completion ? undefined : incomingUserMessage, {
               code: "CONTEXT_COMPACTION_FAILED",
               message: "Automatic context compaction failed before the model request",
