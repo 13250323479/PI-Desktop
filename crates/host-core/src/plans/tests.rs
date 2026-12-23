@@ -572,6 +572,92 @@ fn claim_and_finish_are_durable_cas_transitions() {
 }
 
 #[test]
+fn pending_plan_model_change_preserves_checkpoint_and_approval() {
+    let (dir, db) = test_db();
+    let root = dir.path().join("workspace");
+    fs::create_dir_all(&root).unwrap();
+    let manager = PlanManager;
+    let proposal = submit(&manager, &db, &root, "model-choice");
+    sessions::end_turn(&db, &proposal.turn_id, "completed", None, None, false).unwrap();
+    let configured = sessions::configure_session_with_thinking(
+        &db,
+        &proposal.session_id,
+        "plan",
+        Some("chosen-provider"),
+        Some("chosen-model"),
+        Some("high"),
+        None,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(configured.mode, "plan");
+    assert_eq!(configured.model_id.as_deref(), Some("chosen-model"));
+    let status: String = db
+        .conn()
+        .query_row(
+            "SELECT status FROM plan_approvals WHERE request_id = ?1",
+            params![proposal.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(status, "pending");
+    for (mode, permission) in [("agent", None), ("plan", Some("auto"))] {
+        assert_eq!(
+            gate_session_configure(
+                &db,
+                &proposal.session_id,
+                mode,
+                None,
+                None,
+                None,
+                permission
+            )
+            .unwrap_err()
+            .to_string(),
+            "PLAN_CONFIGURATION_BLOCKED"
+        );
+    }
+    manager
+        .resolve(
+            &db,
+            PlanResolveParams {
+                workspace_root: Some(&root),
+                proposal_id: &proposal.id,
+                session_id: &proposal.session_id,
+                turn_id: &proposal.turn_id,
+                tool_call_id: &proposal.tool_call_id,
+                version: Some(proposal.version),
+                action: "approve",
+                target_permission_mode: Some("auto"),
+            },
+        )
+        .unwrap();
+    let approved = sessions::get_session(&db, &proposal.session_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(approved.summary.mode, "agent");
+    assert_eq!(approved.summary.model_id.as_deref(), Some("chosen-model"));
+    assert_eq!(
+        approved.summary.provider_id.as_deref(),
+        Some("chosen-provider")
+    );
+    assert_eq!(
+        gate_session_configure(
+            &db,
+            &proposal.session_id,
+            "agent",
+            None,
+            Some("later-model"),
+            None,
+            None
+        )
+        .unwrap_err()
+        .to_string(),
+        "PLAN_CONFIGURATION_BLOCKED"
+    );
+}
+
+#[test]
 fn configure_gate_blocks_pending_and_active_execution_changes() {
     let (dir, db) = test_db();
     let root = dir.path().join("workspace");

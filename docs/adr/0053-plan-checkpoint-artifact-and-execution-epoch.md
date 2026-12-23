@@ -65,7 +65,9 @@ execution is replayed.
 
 A session has one active turn, so a second prompt, second submission, second Plan
 run, or a mode, provider, model, permission, or shell change is rejected while
-that turn or run is active, and configuration is accepted only while idle.
+that turn or run is active. An idle pending Plan permits provider, model,
+and thinking changes without resolving the checkpoint; mode, permission, and
+shell changes remain blocked until the approval is resolved.
 
 ### 6. Scheduled Plan policy
 

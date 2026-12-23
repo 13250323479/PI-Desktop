@@ -3752,6 +3752,7 @@ importConfirm: "Imported extensions run inside the agent process with the same a
     sessionTitleEmpty: "Session title must not be empty",
     projectNameLength: "Project name must be between 1 and 80 characters",
     planApprovalUnavailable: "Plan approval is no longer available",
+    planModelNotSaved: "Model settings have not been saved. Select the model again before approving.",
     action: {
       openSettings: "Open settings",
       retry: "Try again",

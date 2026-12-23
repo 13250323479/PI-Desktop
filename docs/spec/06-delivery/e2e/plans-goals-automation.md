@@ -296,6 +296,10 @@ being fetched on every subsequent poll.
   global default is Auto; verify each card follows its own Session even when
   another Session is active. 10) In an Auto Session, explicitly approve with
   Ask from the menu and verify the return to Agent uses Ask.
+  11) Select a different execution model and reasoning level on a pending local
+  Plan. Verify the proposal and file are unchanged, mode and permissions stay
+  locked, and only explicit approval runs the chosen model. A failed or queued
+  write must not approve the plan with stale settings; rejection remains available.
 - **Expected**: On initial submission, Host preserves the exact submitted
   Markdown bytes in a new unique `.pi/plan/*.md` artifact, records its relative
   path/hash/size with structured title/question, and never lets the renderer or

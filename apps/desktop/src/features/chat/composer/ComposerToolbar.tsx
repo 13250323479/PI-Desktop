@@ -56,6 +56,7 @@ export type ComposerToolbarProps = {
   permissionOpen: boolean;
   setPermissionOpen: Dispatch<SetStateAction<boolean>>;
   controlsBlocked: boolean;
+  modelControlsBlocked: boolean;
   localToolsAllowed?: boolean;
   attachmentsAllowed?: boolean;
   stopAllowed?: boolean;
@@ -109,6 +110,7 @@ export function ComposerToolbar({
   permissionOpen,
   setPermissionOpen,
   controlsBlocked,
+  modelControlsBlocked,
   localToolsAllowed = true,
   attachmentsAllowed = true,
   stopAllowed = true,
@@ -246,7 +248,7 @@ export function ComposerToolbar({
           thinkingLevel={thinkingLevel}
           selectedProviderId={providerId}
           selectedModelId={modelId}
-          controlsBlocked={controlsBlocked}
+          controlsBlocked={modelControlsBlocked}
           onCloseOtherMenus={() => {
             setPlusOpen(false);
             setPermissionOpen(false);

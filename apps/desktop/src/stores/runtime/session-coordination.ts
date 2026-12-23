@@ -107,6 +107,7 @@ export function createSessionCoordination({
             planningStates: {
               ...state.planningStates,
               [sessionId]:
+                state.pendingPlans[sessionId]?.status === "pending" ? "awaiting_approval" :
                 result.session.mode === "plan" ? "planning" : "inactive",
             },
           }));

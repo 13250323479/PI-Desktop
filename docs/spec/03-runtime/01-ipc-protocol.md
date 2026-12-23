@@ -259,10 +259,12 @@ type SessionConfigureRequest = {
 ```
 
 `Mode` also accepts a valid custom mode id. Main resolves custom definitions;
-the renderer cannot supply a trusted snapshot. `session/configure` is accepted
-only while the session is idle. Mode, provider,
-model, permission, and shell-default changes are rejected while a turn or a
-Plan/Goal `pending`/`queued`/`running` record exists. The renderer may keep these
+the renderer cannot supply a trusted snapshot.
+`session/configure` accepts provider, model, and thinking changes while a
+local Plan approval is pending and no turn or execution is active. The checkpoint
+remains pending; selecting a model does not approve execution. Mode, permission,
+and shell-default changes remain blocked by pending approval. Active turns and
+queued/running executions continue to block configuration changes. The renderer may keep these
 controls editable during a turn, but it queues the latest full configuration
 locally and invokes this channel only after the terminal event; the running
 turn never observes that optimistic next-turn choice.

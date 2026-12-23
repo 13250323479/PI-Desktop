@@ -297,7 +297,9 @@ export function Composer({
   const executionActive = isActivePlanExecution(planCheckpoint);
   const runActive = isRunning || executionActive;
   const inputBlocked = approvalBlocksInput || pasting || nativeInputBlocked;
-  const controlsBlocked = approvalPending || nativeSession || !sessionAllows(capabilitySession, "canConfigureModel");
+  const modelControlsBlocked = nativeSession || !sessionAllows(capabilitySession, "canConfigureModel") ||
+    (approvalPending && !revisionPlan);
+  const controlsBlocked = approvalPending || modelControlsBlocked;
   // SubmitPlan terminates its turn. Wait for its terminal event before starting the revision.
   const sendBlocked = inputBlocked || (Boolean(revisionPlan) && isRunning);
   // Edit returns one queued row to the composer. The row is removed and its
@@ -517,7 +519,7 @@ export function Composer({
     modelId,
     thinkingProvider,
     thinkingLevel,
-    controlsBlocked,
+    controlsBlocked: modelControlsBlocked,
   });
   const modelReady = remoteSession ? promptAllowed : nativeSession
     ? activeSessionSummary.capabilities?.canPrompt === true
@@ -776,6 +778,7 @@ export function Composer({
             permissionOpen={permissionOpen}
             setPermissionOpen={setPermissionOpen}
             controlsBlocked={controlsBlocked}
+            modelControlsBlocked={modelControlsBlocked}
             localToolsAllowed={localToolsAllowed}
             attachmentsAllowed={attachmentsAllowed}
             boundExpert={activeSession?.expert ?? null}

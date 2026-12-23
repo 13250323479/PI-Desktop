@@ -3607,6 +3607,7 @@ sklm: {
     "sessionTitleEmpty": "Der Sitzungstitel darf nicht leer sein",
     "projectNameLength": "Der Projektname muss zwischen 1 und 80 Zeichen lang sein",
     "planApprovalUnavailable": "Die Planfreigabe ist nicht mehr verfügbar",
+    "planModelNotSaved": "Die Modelleinstellungen sind nicht gespeichert. Wählen Sie das Modell vor der Freigabe erneut aus.",
     "action": {
       "openSettings": "Einstellungen öffnen",
       "retry": "Noch einmal versuchen",

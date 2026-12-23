@@ -3605,6 +3605,7 @@ sklm: {
     "sessionTitleEmpty": "Le titre de la session ne peut pas être vide",
     "projectNameLength": "Le nom du projet doit contenir entre 1 et 80 caractères",
     "planApprovalUnavailable": "L'approbation du plan n'est plus disponible",
+    "planModelNotSaved": "Les paramètres du modèle ne sont pas enregistrés. Sélectionnez à nouveau le modèle avant de valider.",
     "action": {
       "openSettings": "Ouvrir les paramètres",
       "retry": "Réessayer",

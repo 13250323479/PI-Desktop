@@ -3624,6 +3624,7 @@ sklm: {
     sessionTitleEmpty: "工作階段標題不能為空",
     projectNameLength: "專案名稱長度須為 1 到 80 個字元",
     planApprovalUnavailable: "該計畫核准已失效",
+    planModelNotSaved: "模型設定尚未儲存，請重新選擇模型後再核准。",
     action: {
       openSettings: "開啟設定",
       retry: "重試",

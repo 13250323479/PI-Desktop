@@ -3574,6 +3574,7 @@ export const ptBR = {
     sessionTitleEmpty: "O título da sessão não pode estar vazio",
     projectNameLength: "O nome do projeto deve ter entre 1 e 80 caracteres",
     planApprovalUnavailable: "A aprovação do plano não está mais disponível",
+    planModelNotSaved: "As configurações do modelo não foram salvas. Selecione o modelo novamente antes de aprovar.",
     action: {
       openSettings: "Abrir configurações",
       retry: "Tentar novamente",

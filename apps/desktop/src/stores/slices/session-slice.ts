@@ -10,7 +10,7 @@ import type {
   UiMessage,
 } from "@pi-desktop/shared";
 import {
-  isActivePlanExecution,
+  canConfigurePlanSession, isActivePlanExecution,
   isPendingPlan,
   latestPlanProposal,
   terminalizeMissingPlan,
@@ -844,17 +844,17 @@ export function createSessionSlice({
         return;
       }
       const session = get().sessions.find((candidate) => candidate.id === sessionId);
-      if (!sessionAllows(session, "canConfigureModel")) return;
+      const pending = get().pendingPlans[sessionId];
+      if (!canConfigurePlanSession(session, pending, config)) return;
       const changingMode = config.mode !== session?.mode;
       if (changingMode && get().runningSessions[sessionId] && (session?.mode === "ptc" || config.mode === "ptc")) {
         throw new Error(i18n.t("chat.ptcModeBusy"));
       }
-      if (get().pendingPlans[sessionId]?.status === "pending") return;
       // Only a running turn (or a save still settling) needs live delivery.
       // An idle pin keeps the generic route that never resolves credentials.
       if (
         (get().runningSessions[sessionId] || runtime.sessionConfigurationFlushes.has(sessionId)) &&
-        !changingMode && !isRemoteSession(session) &&
+        !isPendingPlan(pending) && !changingMode && !isRemoteSession(session) &&
         session.source !== "pi-native" && !sessionId.startsWith("native-pi:") &&
         config.permissionMode === undefined && config.fastMode === undefined &&
         config.providerId && config.modelId
@@ -901,7 +901,7 @@ export function createSessionSlice({
         ),
         planningStates: {
           ...state.planningStates,
-          [sessionId]: result.session.mode === "plan" ? "planning" : "inactive",
+          [sessionId]: state.pendingPlans[sessionId]?.status === "pending" ? "awaiting_approval" : result.session.mode === "plan" ? "planning" : "inactive",
         },
       })));
       runtime.sessionConfigurationFlushes.set(sessionId, write);

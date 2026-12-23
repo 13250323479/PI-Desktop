@@ -3638,6 +3638,7 @@ importConfirm: "İçe aktarılan uzantılar ajan sürecinde, ajanın kendi araç
     sessionTitleEmpty: "Oturum başlığı boş olamaz",
     projectNameLength: "Proje adı 1 ile 80 karakter arasında olmalıdır",
     planApprovalUnavailable: "Plan onayı artık kullanılamıyor",
+    planModelNotSaved: "Model ayarları kaydedilmedi. Onaylamadan önce modeli yeniden seçin.",
     action: {
       openSettings: "Ayarları aç",
       retry: "Yeniden dene",

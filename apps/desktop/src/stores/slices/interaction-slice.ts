@@ -268,6 +268,21 @@ export function createInteractionSlice({
       }
       const request = (async () => {
         try {
+          if (resolution.action === "approve" && pending.kind === "plan") {
+            const { sessionId } = resolution;
+            // A newer pick can queue another write while the first settles.
+            while (runtime.sessionConfigurationFlushes.has(sessionId)) {
+              await runtime.sessionConfigurationFlushes.get(sessionId);
+            }
+            const current = get().pendingPlans[sessionId];
+            if (current?.status !== "pending" || current.id !== pending.id || current.version !== pending.version) {
+              throw new Error(i18n.t("errors.planApprovalUnavailable"));
+            }
+            // A failed deferred flush reports its error and leaves the choice queued.
+            if (runtime.pendingSessionConfigurations.has(sessionId)) {
+              throw new Error(i18n.t("errors.planModelNotSaved"));
+            }
+          }
           const result = await api.resolvePlan(resolution);
           if (result.ok === false) return result;
           get().handlePlansChanged({

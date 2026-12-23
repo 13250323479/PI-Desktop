@@ -129,15 +129,13 @@ Session grants are unchanged and still per `toolName` per session: a delegate's
 ## 7. Composer interaction while pending
 
 - user may continue editing text
-- sending another prompt or changing active-session mode/provider/model/permission
-  is blocked while a `pending` Plan or legacy Goal approval exists
-- A local Plan keeps the draft editable for the revision flow in §9. For legacy
-  Goal and remote proposals the draft stays read-only. Mode, thinking, permission,
-  and model controls stay disabled while the card offers Approve and Reject.
-- the left-of-input Composer Agent/PTC/Plan/Goal chip and Composer model × reasoning
-  picker re-enable when the
-  host closes the approval as rejected, expired, or interrupted; terminal
-  proposal snapshots are not gates
+- A pending Plan or legacy Goal blocks a new prompt and changes to mode and permissions.
+- A local Plan keeps the revision draft editable (§9). The model picker can change
+  provider, model and thinking level for execution. This does not approve the plan.
+  Approval waits for the selection to persist; a failed or outstanding save must
+  not start execution with stale settings. Rejection remains available.
+- Legacy Goal and remote proposals keep the draft read-only and the model picker
+  disabled. Terminal proposal snapshots are not gates.
 - Abort concurrently cancels the turn and explicitly denies the matching host
   permission request; late cleanup cannot clear a replacement request
 - another session remains independently editable/runnable and its own pending

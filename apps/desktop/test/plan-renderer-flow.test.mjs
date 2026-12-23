@@ -59,7 +59,7 @@ test("only a local Plan exposes revision input while approval gates configuratio
   assert.match(composer, /disabled=\{controlsBlocked\}/);
   assert.match(
     composer,
-    /const controlsBlocked = approvalPending \|\| nativeSession \|\| !sessionAllows\(capabilitySession, "canConfigureModel"\);/,
+    /const controlsBlocked = approvalPending \|\| modelControlsBlocked;/,
   );
   assert.match(composer, /pendingRevisionPlan\(activeSessionSummary, planCheckpoint, pendingPlan\)/);
   assert.match(store, /pendingPlans\[sessionId\]\?\.status === "pending"/);

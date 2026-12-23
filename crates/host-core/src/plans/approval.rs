@@ -114,7 +114,7 @@ pub fn gate_session_configure(
     let blocked: bool = db.conn().query_row(
         "SELECT EXISTS(
              SELECT 1 FROM plan_approvals
-             WHERE session_id = ?1 AND status = 'pending'
+             WHERE session_id = ?1 AND status = 'pending' AND (kind <> 'plan' OR ?2)
           ) OR EXISTS(
               SELECT 1 FROM plan_approvals
               WHERE session_id = ?1 AND execution_state IN ('queued', 'running')
@@ -122,7 +122,7 @@ pub fn gate_session_configure(
               SELECT 1 FROM turns
               WHERE session_id = ?1 AND status = 'running'
           )",
-        params![session_id],
+        params![session_id, mode_changes || permission_changes],
         |row| row.get(0),
     )?;
     if blocked {

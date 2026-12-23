@@ -3674,6 +3674,7 @@ sklm: {
     sessionTitleEmpty: "会话标题不能为空",
     projectNameLength: "项目名称长度须为 1 到 80 个字符",
     planApprovalUnavailable: "该计划审批已失效",
+    planModelNotSaved: "模型设置尚未保存，请重新选择模型后再批准。",
     action: {
       openSettings: "打开设置",
       retry: "重试",

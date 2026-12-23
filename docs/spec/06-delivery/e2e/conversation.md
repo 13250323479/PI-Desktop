@@ -3402,7 +3402,9 @@ must keep splitting are covered by `markdown-blocks.test.mjs`.
   editable planning.
 - **Expected**: Active-turn/configuration changes, prompts, and a second Plan
   submission fail with `AGENT_BUSY`/`CONFLICT` while the turn or active pending
-  approval exists; only the originating session is blocked. Reject returns the
+  approval exists, except that an idle pending local Plan allows changing its
+  provider, model and thinking level without approval. Only the originating
+  session is blocked. Reject returns the
   durable session to Plan and the live state to planning, clears the gate, and
   permits the later prompt/new artifact. Terminal proposal snapshots do not
   disable input, the Composer mode chip, or model selection during the current

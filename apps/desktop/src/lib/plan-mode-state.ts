@@ -35,6 +35,19 @@ export function isActivePlanExecution(
   );
 }
 
+/** Model choices do not grant execution or alter pending approval permissions. */
+export function canConfigurePlanSession(
+  session: SessionSummary | undefined,
+  pending: PlanProposal | undefined,
+  config: Pick<SessionSummary, "mode"> & Partial<Pick<SessionSummary, "permissionMode" | "fastMode">>,
+): boolean {
+  if (!sessionAllows(session, "canConfigureModel")) return false;
+  if (!isPendingPlan(pending)) return true;
+  return pending?.kind === "plan" && session !== undefined && session.source !== "pi-native" &&
+    pending.sessionId === session.id && config.mode === session.mode &&
+    config.permissionMode === undefined && config.fastMode === undefined;
+}
+
 export function isSessionInPlanDrafting(
   session: Pick<SessionSummary, "mode" | "task"> | undefined | null,
 ): boolean {

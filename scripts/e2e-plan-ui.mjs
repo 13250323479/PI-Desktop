@@ -1138,7 +1138,7 @@ function assertPendingUi(snapshot, locale, revision) {
   assert(snapshot.bar.actionButtonCount === 4, `unexpected pending approval actions: ${snapshot.bar.actionButtonCount}`);
   assert(snapshot.promptReadOnly === false && snapshot.promptAriaReadOnly !== "true", "pending Plan revision input is read-only");
   assert(snapshot.sendLabel === (locale === "zh-CN" ? "发送修改意见" : "Send revision request"), "pending Plan revision action missing");
-  assert(snapshot.modelDisabled === true, "pending Plan model control is not gated");
+  assert(snapshot.modelDisabled === false, "pending local Plan must allow model selection");
   assert(snapshot.modeDisabled === true, "pending Plan mode control is not gated");
   assert(snapshot.permissionDisabled === true, "pending Plan permission control is not gated");
   assert(snapshot.sendDisabled === true, "empty Plan revision is sendable");
@@ -1507,7 +1507,10 @@ async function assertRevisionToolbarFits(state) {
     try {
       stack.style.transition = "none";
       stack.style.flex = "none";
-      return [450, 451, 480, 481, 560, 561, 640, 641, 768].map(width => {
+      // The revision action also collapses at 47em when the UI font is larger.
+      const limit = Math.max(640, 47 * parseFloat(getComputedStyle(stack).fontSize));
+      const widths = new Set([450, 451, 480, 481, 560, 561, 640, 641, 768, Math.floor(limit), Math.floor(limit) + 1]);
+      return [...widths].map(width => {
         stack.style.width = width + "px";
         const row = toolbar.getBoundingClientRect();
         const controls = [...toolbar.querySelectorAll("button")]
@@ -1517,7 +1520,7 @@ async function assertRevisionToolbarFits(state) {
         range.selectNodeContents(button.querySelector("span"));
         const icon = button.querySelector("svg").getBoundingClientRect();
         return {
-          width, actual: stack.getBoundingClientRect().width, label: button.getAttribute("aria-label"),
+          width, limit, actual: stack.getBoundingClientRect().width, label: button.getAttribute("aria-label"),
           height: button.getBoundingClientRect().height, lines: range.getClientRects().length,
           iconWidth: icon.width, iconHeight: icon.height,
           crowded: controls.filter((box, i) => box.left < row.left - 1 || box.right > row.right + 1 ||
@@ -1529,12 +1532,12 @@ async function assertRevisionToolbarFits(state) {
     }
   })()`);
   for (const sample of samples) {
-    const labelFits = sample.width <= 640
+    const labelFits = sample.width <= sample.limit
       ? sample.iconWidth >= 14 && sample.iconWidth === sample.iconHeight && sample.lines === 0
       : sample.iconWidth === 0 && sample.lines === 1;
     assert(sample.label === "Enviar pedido de alteração" && sample.actual === sample.width &&
       sample.height === 28 && labelFits && !sample.crowded.length,
-      `revision toolbar at ${sample.width}px: ${jsonText(samples)}`);
+      `revision toolbar at ${sample.width}px: ${jsonText(sample)}`);
   }
 }
 
@@ -1543,12 +1546,22 @@ async function runRevisionAcceptance(state) {
   const revisedPlan = { title: "Installation", markdown: "# Installation\n\n- Install the app.", question: "Approve?" };
   const firstPlan = { title: "Installation and deployment", markdown: "# Setup\n\n- Install and deploy.", question: "Approve?" };
   const model = "plan-revision-fixture";
+  const executor = "plan-execution-fixture";
+  const marker = "EXECUTED_WITH_CHOSEN_MODEL";
+  let executions = 0;
   const server = createHttpServer(async (req, res) => {
     if (req.url !== "/v1/chat/completions") return res.writeHead(404).end();
     let raw = "";
     for await (const chunk of req) raw += chunk;
     const body = JSON.parse(raw);
     const lastUser = body.messages.findLast(message => message.role === "user");
+    if (body.model === executor) {
+      executions++;
+      const frame = { id: "execution", model: executor, created: 1, object: "chat.completion.chunk",
+        choices: [{ index: 0, delta: { role: "assistant", content: marker }, finish_reason: "stop" }] };
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      return res.end(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`);
+    }
     const plan = JSON.stringify(lastUser?.content).includes(revision) ? revisedPlan : firstPlan;
     const id = plan === revisedPlan ? "revised" : "initial";
     const tool = { index: 0, id, type: "function", function: { name: "SubmitPlan", arguments: JSON.stringify(plan) } };
@@ -1563,6 +1576,9 @@ async function runRevisionAcceptance(state) {
       name: "Plan revision fixture", vendorKey: "custom", type: "openai_compatible", protocol: "openai_compatible",
       authKind: "none", apiStyle: "chat_completions", baseUrl: `http://127.0.0.1:${server.address().port}/v1`, defaultModelId: model,
     }]);
+    await getPreloadResult(state, "providersUpdate", [{ id: provider.id, models: [model, executor].map(id => ({
+      id, contextWindow: 128000, maxTokens: 8192, thinkingLevels: ["off", "high"], defaultThinkingLevel: "off",
+    })) }]);
     const { session } = await getPreloadResult(state, "sessionCreate", [{
       title: "Revise a plan", mode: "agent", projectPath: state.workspace, providerId: provider.id, modelId: model,
     }]);
@@ -1593,9 +1609,24 @@ async function runRevisionAcceptance(state) {
     await verifyArtifact(state, revised, revisedPlan);
     assert(first.artifact.relativePath === revised.artifact.relativePath && first.artifact.sha256 !== revised.artifact.sha256,
       "revision did not update the Plan file in place");
-    await clickSelector(state, ".plan-approval-reject", "dismiss second plan");
+    await clickSelector(state, ".composer-model-thinking-chip", "select execution model");
+    await state.cdp.evaluate(`document.querySelector('.composer-model-rail-item[title="Plan revision fixture"]')?.click()`);
+    const option = `.composer-model-option[title="${executor}"]`;
+    await waitFor(() => state.cdp.evaluate(`!!document.querySelector('${option}')`), "execution model option", state);
+    await clickSelector(state, option, "execution model");
+    await waitFor(async () => (await getSession(state, session.id))?.modelId === executor, "saved execution model", state);
+    await clickSelector(state, ".composer-thinking-tick:last-child", "high reasoning");
+    await waitFor(async () => (await getSession(state, session.id))?.thinkingLevel === "high", "saved reasoning level", state);
+    await clickSelector(state, ".composer-model-thinking-chip", "close model menu");
+    assert((await getPendingPlan(state, session.id))?.id === revised.id, "model change resolved the proposal");
+    await verifyArtifact(state, revised, revisedPlan);
+    assert(executions === 0, "model selection started execution");
+    await clickSelector(state, ".plan-approval-approve-main", "approve revised plan");
+    await waitFor(async () => (await getSession(state, session.id))?.messages.some(message =>
+      message.role === "assistant" && message.content === marker), "chosen model executed approved plan", state);
+    assert(executions === 1, "expected one execution request to the selected model");
     await setLanguage(state, "zh-CN");
-    record("E2E-106-plan-revision", true, "revision preserved history and updated one Plan file awaiting explicit approval");
+    record("E2E-106-plan-revision", true, "revision preserved history and explicit approval used the selected model");
   } finally {
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));

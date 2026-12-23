@@ -246,10 +246,10 @@ test("pending approval retains the draft and gates configuration controls", () =
   assert.match(composerSource, /disabled=\{controlsBlocked\}/);
   assert.match(
     composerSource,
-    /const controlsBlocked = approvalPending \|\| nativeSession \|\| !sessionAllows\(capabilitySession, "canConfigureModel"\);/,
+    /const controlsBlocked = approvalPending \|\| modelControlsBlocked;/,
   );
   assert.match(composerSource, /const sendBlocked = inputBlocked/);
-  assert.match(storeSource, /if \(get\(\)\.pendingPlans\[sessionId\]\?\.status === "pending"\) return/);
+  assert.match(storeSource, /canConfigurePlanSession\(session, pending, config\)/);
 });
 
 test("composer configuration is retained on the draft when no session is active", () => {
